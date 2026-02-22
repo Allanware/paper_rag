@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import chromadb
+
+from backend.ingestion.embedder import Embedder
+from backend.models import ChunkMetadata, SearchResult
+
+if TYPE_CHECKING:
+    from backend.ingestion.bm25_index import BM25Index
+
+
+def _reciprocal_rank_fusion(
+    ranked_lists: list[list[tuple[str, float]]],
+    k: int = 60,
+) -> list[tuple[str, float]]:
+    scores: dict[str, float] = {}
+    for ranked in ranked_lists:
+        for rank, (doc_id, _score) in enumerate(ranked):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
+    return sorted(scores.items(), key=lambda x: x[1], reverse=True)
+
+
+class DocumentStore:
+    COLLECTION_NAME = "papers"
+
+    def __init__(
+        self,
+        chroma_dir: Path,
+        embedder: Embedder | None = None,
+        bm25_index: BM25Index | None = None,
+    ):
+        self._embedder = embedder or Embedder()
+        self._bm25 = bm25_index
+        self._client = chromadb.PersistentClient(path=str(chroma_dir))
+        self._collection = self._client.get_or_create_collection(
+            name=self.COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine"},
+        )
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        return self._embedder.embed(texts)
+
+    def add_chunks(self, texts: list[str], metadatas: list[ChunkMetadata]) -> list[str]:
+        ids = [f"{m.paper_id}::chunk{m.chunk_index}" for m in metadatas]
+        embeddings = self._embed(texts)
+        self._collection.upsert(
+            ids=ids,
+            documents=texts,
+            embeddings=embeddings,
+            metadatas=[asdict(m) for m in metadatas],
+        )
+        if self._bm25 is not None:
+            self._bm25.add(ids, texts)
+        return ids
+
+    def search(
+        self, query: str, top_k: int = 5, project: str | None = None,
+    ) -> list[SearchResult]:
+        candidates_k = top_k * 3
+
+        where_filter = None
+        if project:
+            where_filter = {"projects": {"$contains": project}}
+
+        embedding = self._embed([query])
+        count = self._collection.count()
+        if count == 0:
+            return []
+
+        vec_results = self._collection.query(
+            query_embeddings=embedding,
+            n_results=min(candidates_k, count),
+            where=where_filter,
+            include=["documents", "metadatas", "distances"],
+        )
+
+        vec_ranked: list[tuple[str, float]] = []
+        vec_lookup: dict[str, tuple[str, dict]] = {}
+        for doc_id, doc, meta, dist in zip(
+            vec_results["ids"][0],
+            vec_results["documents"][0],
+            vec_results["metadatas"][0],
+            vec_results["distances"][0],
+        ):
+            score = 1 - dist
+            vec_ranked.append((doc_id, score))
+            vec_lookup[doc_id] = (doc, meta)
+
+        if self._bm25 is not None:
+            bm25_ranked = self._bm25.search(query, top_k=candidates_k)
+            if project:
+                project_ids = {r[0] for r in vec_ranked}
+                bm25_ranked = [(id_, s) for id_, s in bm25_ranked if id_ in project_ids or self._chunk_in_project(id_, project)]
+            fused = _reciprocal_rank_fusion([vec_ranked, bm25_ranked])
+        else:
+            fused = vec_ranked
+
+        missing_ids = [doc_id for doc_id, _ in fused if doc_id not in vec_lookup]
+        if missing_ids:
+            fetched = self._collection.get(ids=missing_ids, include=["documents", "metadatas"])
+            for doc_id, doc, meta in zip(fetched["ids"], fetched["documents"], fetched["metadatas"]):
+                vec_lookup[doc_id] = (doc, meta)
+
+        out: list[SearchResult] = []
+        for doc_id, rrf_score in fused[:top_k]:
+            if doc_id in vec_lookup:
+                text, meta = vec_lookup[doc_id]
+                if project and project not in meta.get("projects", ""):
+                    continue
+                out.append(SearchResult(text=text, metadata=meta, score=rrf_score))
+        return out
+
+    def _chunk_in_project(self, chunk_id: str, project: str) -> bool:
+        try:
+            result = self._collection.get(ids=[chunk_id], include=["metadatas"])
+            if result["metadatas"]:
+                return project in result["metadatas"][0].get("projects", "")
+        except Exception:
+            pass
+        return False
+
+    def list_papers(self) -> list[dict]:
+        all_meta = self._collection.get(include=["metadatas"])["metadatas"]
+        paper_map: dict[str, dict] = {}
+        for m in all_meta:
+            pid = m["paper_id"]
+            if pid not in paper_map:
+                paper_map[pid] = {
+                    "paper_id": pid,
+                    "paper_title": m["paper_title"],
+                    "paper_authors": m["paper_authors"],
+                    "paper_year": m["paper_year"],
+                    "projects": m.get("projects", "[]"),
+                    "chunk_count": 0,
+                    "created_at": m.get("created_at", ""),
+                }
+            paper_map[pid]["chunk_count"] += 1
+        return list(paper_map.values())
+
+    def delete_paper(self, paper_id: str) -> int:
+        results = self._collection.get(where={"paper_id": paper_id}, include=[])
+        ids = results["ids"]
+        if ids:
+            self._collection.delete(ids=ids)
+            if self._bm25 is not None:
+                self._bm25.delete_by_prefix(f"{paper_id}::")
+        return len(ids)
+
+    def rebuild_bm25_index(self):
+        if self._bm25 is None:
+            return
+        all_data = self._collection.get(include=["documents"])
+        if all_data["ids"]:
+            self._bm25.add(all_data["ids"], all_data["documents"])
