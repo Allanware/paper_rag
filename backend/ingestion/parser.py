@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from docling.datamodel.base_models import InputFormat
+from docling.datamodel.pipeline_options import (
+    PdfPipelineOptions,
+    TableFormerMode,
+    TableStructureOptions,
+)
+from docling.document_converter import DocumentConverter, PdfFormatOption
+from docling_core.types.doc import (
+    SectionHeaderItem,
+    TableItem,
+    TextItem,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ParsedDocument:
+    title: str
+    sections: list[dict] = field(default_factory=list)
+    # Each section: {"text": str, "section_path": str, "chunk_type": "text"|"table"|"figure_caption"}
+    metadata: dict = field(default_factory=dict)
+
+
+def _build_section_path(headings: list[str]) -> str:
+    """Build a section path from heading hierarchy: 'Methods > Cell Culture'."""
+    return " > ".join(headings) if headings else "Body"
+
+
+def parse_pdf(pdf_path: Path) -> ParsedDocument:
+    """Parse a PDF using Docling, extracting structured sections, tables, and figures."""
+    pipeline_options = PdfPipelineOptions()
+    pipeline_options.do_table_structure = True
+    pipeline_options.table_structure_options = TableStructureOptions(
+        do_cell_matching=True,
+        mode=TableFormerMode.ACCURATE,
+    )
+
+    converter = DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+        }
+    )
+
+    result = converter.convert(str(pdf_path))
+    doc = result.document
+
+    # Extract title: Docling uses 'name' on DoclingDocument
+    title = ""
+    if hasattr(doc, "name") and doc.name:
+        title = doc.name if isinstance(doc.name, str) else str(doc.name)
+
+    sections: list[dict] = []
+    current_headings: list[str] = []
+
+    for item, level in doc.iterate_items():
+        if isinstance(item, SectionHeaderItem):
+            # Adjust heading stack to current level
+            while len(current_headings) >= level:
+                current_headings.pop()
+            current_headings.append(item.text)
+        elif isinstance(item, TextItem):
+            # Check if it's a heading by examining the item label (fallback)
+            label = getattr(item, "label", "")
+            if label and "heading" in str(label).lower():
+                while len(current_headings) >= level:
+                    current_headings.pop()
+                current_headings.append(item.text)
+            else:
+                text = item.text.strip()
+                if text:
+                    sections.append({
+                        "text": text,
+                        "section_path": _build_section_path(current_headings),
+                        "chunk_type": "text",
+                    })
+        elif isinstance(item, TableItem):
+            try:
+                df = item.export_to_dataframe(doc=doc)
+                md = df.to_markdown()
+                sections.append({
+                    "text": md,
+                    "section_path": _build_section_path(current_headings),
+                    "chunk_type": "table",
+                })
+            except Exception:
+                logger.warning("Failed to export table, skipping.")
+
+    # Extract figure captions from pictures
+    if hasattr(doc, "pictures"):
+        for pic in doc.pictures:
+            # PictureItem.captions is a list of RefItem; resolve through the doc
+            caption_text = ""
+            captions = getattr(pic, "captions", None)
+            if captions:
+                for ref_item in captions:
+                    cref = getattr(ref_item, "cref", None)
+                    if cref:
+                        try:
+                            # Resolve the cross-reference to get the actual text item
+                            resolved = doc.texts.get(cref) if hasattr(doc.texts, "get") else None
+                            if resolved and hasattr(resolved, "text"):
+                                caption_text += str(resolved.text).strip() + " "
+                        except Exception:
+                            pass
+            # Fallback: try a direct text attribute
+            if not caption_text:
+                fallback = getattr(pic, "text", None) or getattr(pic, "caption", None)
+                if fallback:
+                    caption_text = str(fallback).strip()
+
+            caption_text = caption_text.strip()
+            if caption_text:
+                sections.append({
+                    "text": caption_text,
+                    "section_path": _build_section_path(current_headings),
+                    "chunk_type": "figure_caption",
+                })
+
+    # Extract metadata hints
+    metadata: dict = {}
+    md_text = doc.export_to_markdown()
+    # DOI extraction heuristic
+    doi_match = re.search(r"10\.\d{4,}/[^\s]+", md_text)
+    if doi_match:
+        metadata["doi"] = doi_match.group(0).rstrip(".,;)")
+
+    return ParsedDocument(title=title or "Untitled", sections=sections, metadata=metadata)
