@@ -1,0 +1,28 @@
+[project]
+name = "skalalab-vault"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.34",
+    "chromadb>=0.6",
+    "sentence-transformers>=3.4",
+    "python-telegram-bot>=21",
+    "anthropic>=0.43",
+    "python-multipart>=0.0.18",
+    "pydantic-settings>=2.7",
+    "rank-bm25>=0.2.2",
+    "docling>=2",
+    "httpx>=0.28",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.25",
+    "anyio[trio]>=4",
+    "httpx>=0.28",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
