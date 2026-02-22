@@ -1,0 +1,61 @@
+import axios from "axios";
+
+const api = axios.create({ baseURL: "http://localhost:8000" });
+
+export interface Reference {
+  citation_key: string;
+  title: string;
+  section: string;
+  summary: string;
+  paper_id: string;
+  relevance_score: number;
+}
+
+export interface QueryResult {
+  answer: string;
+  references: Reference[];
+}
+
+export interface PaperInfo {
+  paper_id: string;
+  paper_title: string;
+  paper_authors: string;
+  paper_year: number;
+  projects: string;
+  chunk_count: number;
+  created_at: string;
+}
+
+export interface Project {
+  name: string;
+  description: string;
+  created_date: string;
+}
+
+export const query = (question: string, project?: string, topK = 10) =>
+  api.post<QueryResult>("/query", { question, project, top_k: topK }).then((r) => r.data);
+
+export const uploadPdf = (file: File, project?: string) => {
+  const form = new FormData();
+  form.append("file", file);
+  const params = project ? `?project=${project}` : "";
+  return api.post(`/papers${params}`, form).then((r) => r.data);
+};
+
+export const addByDoi = (doi: string, project?: string) =>
+  api.post("/papers/doi", { doi, project }).then((r) => r.data);
+
+export const listPapers = (project?: string) =>
+  api.get<PaperInfo[]>("/papers", { params: project ? { project } : {} }).then((r) => r.data);
+
+export const deletePaper = (paperId: string) =>
+  api.delete(`/papers/${paperId}`).then((r) => r.data);
+
+export const listProjects = () =>
+  api.get<Project[]>("/projects").then((r) => r.data);
+
+export const createProject = (name: string, description = "") =>
+  api.post<Project>("/projects", { name, description }).then((r) => r.data);
+
+export const deleteProject = (name: string) =>
+  api.delete(`/projects/${name}`).then((r) => r.data);
