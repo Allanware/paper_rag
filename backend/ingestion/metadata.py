@@ -5,7 +5,7 @@ import re
 
 import httpx
 
-from backend.config import settings
+import backend.config
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,7 @@ def extract_doi(text: str) -> str | None:
 
 async def resolve_doi(doi: str) -> dict:
     """Resolve a DOI via Crossref API and return paper metadata."""
+    settings = backend.config.settings
     headers = {}
     if settings.crossref_email:
         headers["User-Agent"] = f"SkalalabVault/1.0 (mailto:{settings.crossref_email})"

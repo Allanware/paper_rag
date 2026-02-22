@@ -5,7 +5,7 @@ import re
 
 import anthropic
 
-from backend.config import settings
+import backend.config
 from backend.models import ContextualSummary, SearchResult
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ def contextual_summarize(
     relevance_threshold: int | None = None,
 ) -> list[ContextualSummary]:
     """Score and summarize each chunk with an LLM (PaperQA2 RCS approach)."""
+    settings = backend.config.settings
     if relevance_threshold is None:
         relevance_threshold = settings.rcs_relevance_threshold
 

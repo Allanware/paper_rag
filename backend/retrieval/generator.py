@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import anthropic
 
-from backend.config import settings
+import backend.config
 from backend.models import ContextualSummary
 
 SYSTEM_PROMPT = """You are a scientific literature assistant. Synthesize an answer from the provided evidence summaries. Follow these rules:
@@ -31,6 +31,7 @@ def generate_answer(question: str, summaries: list[ContextualSummary]) -> str:
     evidence = _build_evidence(summaries)
     user_msg = f"Question: {question}\n\nEvidence:\n{evidence}\n\nAnswer the question with inline citations."
 
+    settings = backend.config.settings
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     resp = client.messages.create(
         model=settings.llm_model,

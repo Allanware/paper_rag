@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import anthropic
 
-from backend.config import settings
+import backend.config
 from backend.models import ContextualSummary
 
 VERIFY_PROMPT = """Review this answer for citation accuracy.
@@ -26,6 +26,7 @@ def verify_citations(answer: str, summaries: list[ContextualSummary]) -> str:
         evidence_parts.append(f"- {s.citation_key}: {s.summary}")
     evidence = "\n".join(evidence_parts)
 
+    settings = backend.config.settings
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     resp = client.messages.create(
         model=settings.llm_model,
