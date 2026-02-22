@@ -1,0 +1,27 @@
+from backend.ingestion.bm25_index import BM25Index
+
+
+def test_add_and_search():
+    idx = BM25Index()
+    idx.add(["d1", "d2"], ["fluorescence lifetime imaging", "cell culture methods"])
+    results = idx.search("fluorescence", top_k=1)
+    assert len(results) == 1
+    assert results[0][0] == "d1"
+
+
+def test_persistence(tmp_path):
+    path = tmp_path / "bm25.json"
+    idx = BM25Index(persist_path=path)
+    idx.add(["d1"], ["FLIM phasor analysis"])
+    assert path.exists()
+    idx2 = BM25Index(persist_path=path)
+    results = idx2.search("phasor", top_k=1)
+    assert results[0][0] == "d1"
+
+
+def test_delete_by_prefix():
+    idx = BM25Index()
+    idx.add(["p1::chunk0", "p1::chunk1", "p2::chunk0"], ["a", "b", "c"])
+    idx.delete_by_prefix("p1::")
+    results = idx.search("a b c", top_k=10)
+    assert all(r[0].startswith("p2") for r in results)
