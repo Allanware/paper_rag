@@ -274,7 +274,10 @@ Scoped to query + lightweight paper/project management. No PDF upload (use web U
 **Commands:**
 - `/create <name> [description]` — create a new project
 - `/list` — list all projects with paper counts
-- `/add <doi_url> <project>` — fetch paper by DOI, parse, add to project
+- `/add <doi_url> [project]` — fetch paper by DOI, parse, add to project (defaults to "general" if no project specified)
+- `/scope <project>` — set project context for all subsequent queries
+- `/scope` — show current scope
+- `/scope all` — reset to query all papers
 
 ### Allow list
 
@@ -349,7 +352,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: list[int] = []
-    llm_model: str = "claude-sonnet-4-20250514"
+    llm_model: str = "claude-sonnet-4-6-20250620"
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = Path("./data")

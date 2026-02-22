@@ -65,7 +65,8 @@ asyncio_mode = "auto"
 ANTHROPIC_API_KEY=sk-ant-...
 TELEGRAM_BOT_TOKEN=123456:ABC-...
 TELEGRAM_ALLOWED_USER_IDS=[123456789]
-LLM_MODEL=claude-sonnet-4-20250514
+LLM_MODEL=claude-sonnet-4-6-20250620
+RCS_MODEL=claude-sonnet-4-6-20250620
 EMBEDDING_MODEL=BAAI/bge-m3
 RERANKER_MODEL=BAAI/bge-reranker-v2-m3
 DATA_DIR=./data
@@ -106,7 +107,7 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: list[int] = []
-    llm_model: str = "claude-sonnet-4-20250514"
+    llm_model: str = "claude-sonnet-4-6-20250620"
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = Path("./data")
@@ -2098,18 +2099,25 @@ from backend.management.projects import ProjectManager
 
 logger = logging.getLogger(__name__)
 
+# Per-user project scope: {user_id: project_name | None}
+_user_scopes: dict[int, str | None] = {}
+
 
 async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Any text message = query the vault."""
+    """Any text message = query the vault, scoped to current project if set."""
     question = update.message.text
-    await update.message.reply_text("Searching...")
+    user_id = update.effective_user.id
+    project = _user_scopes.get(user_id)
+
+    scope_msg = f" (project: {project})" if project else ""
+    await update.message.reply_text(f"Searching{scope_msg}...")
 
     from backend.retrieval.search import retrieve
     from backend.retrieval.rcs import contextual_summarize
     from backend.retrieval.generator import generate_answer
     from backend.retrieval.verifier import verify_citations
 
-    results = retrieve(question, top_k=10)
+    results = retrieve(question, top_k=10, project=project)
     if not results:
         await update.message.reply_text("No relevant papers found.")
         return
@@ -2128,6 +2136,32 @@ async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         for i in range(0, len(verified), 4096):
             await update.message.reply_text(verified[i:i + 4096])
+
+
+async def _scope(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Set, show, or clear project scope for queries."""
+    args = context.args or []
+    user_id = update.effective_user.id
+
+    if not args:
+        current = _user_scopes.get(user_id)
+        if current:
+            await update.message.reply_text(f"Current scope: {current}")
+        else:
+            await update.message.reply_text("No scope set. Querying all papers.")
+        return
+
+    name = args[0]
+    if name == "all":
+        _user_scopes.pop(user_id, None)
+        await update.message.reply_text("Scope cleared. Querying all papers.")
+    else:
+        pm = ProjectManager(settings.projects_path)
+        if pm.get(name) is None:
+            await update.message.reply_text(f"Project '{name}' not found.")
+            return
+        _user_scopes[user_id] = name
+        await update.message.reply_text(f"Scope set to '{name}'. All queries will target this project.")
 
 
 async def _create_project(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2157,16 +2191,22 @@ async def _list_projects(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _add_paper(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args or []
-    if len(args) < 2:
-        await update.message.reply_text("Usage: /add <doi_url> <project>")
+    if not args:
+        await update.message.reply_text("Usage: /add <doi_url> [project]")
         return
 
     doi_input = args[0]
-    project = args[1]
+    project = args[1] if len(args) >= 2 else "general"
     doi = extract_doi(doi_input)
     if not doi:
         await update.message.reply_text("Invalid DOI.")
         return
+
+    # Auto-create "general" project if needed
+    if project == "general":
+        pm = ProjectManager(settings.projects_path)
+        if pm.get("general") is None:
+            pm.create("general", "Default collection")
 
     await update.message.reply_text(f"Fetching paper {doi}...")
 
@@ -2223,6 +2263,7 @@ def create_bot() -> Application:
     app.add_handler(CommandHandler("create", _create_project, filters=allow))
     app.add_handler(CommandHandler("list", _list_projects, filters=allow))
     app.add_handler(CommandHandler("add", _add_paper, filters=allow))
+    app.add_handler(CommandHandler("scope", _scope, filters=allow))
     app.add_handler(MessageHandler(allow & filters.TEXT & ~filters.COMMAND, _handle_query))
 
     if deny is not None:
