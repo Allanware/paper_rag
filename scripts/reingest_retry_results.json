@@ -1,0 +1,234 @@
+{
+  "ingested": [
+    {
+      "pmid": "31073174",
+      "doi": "10.1038/s41551-019-0398-z",
+      "title": "Imaging intratumoral metabolic heterogeneity.",
+      "chunks": 384
+    },
+    {
+      "pmid": "30723584",
+      "doi": "10.1080/2162402X.2018.1553477",
+      "title": "Evaluating natural killer cell cytotoxicity against solid tumors using a microfluidic model.",
+      "chunks": 202
+    },
+    {
+      "pmid": "30701725",
+      "doi": "10.1117/1.JBO.24.1.010501",
+      "title": "Redox imaging and optical coherence tomography of the respiratory ciliated epithelium.",
+      "chunks": 69
+    },
+    {
+      "pmid": "33093167",
+      "doi": "10.1158/0008-5472.CAN-20-0831",
+      "title": "Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spatial and Temporal Dynamics of Macrophage Metabolism.",
+      "chunks": 411
+    },
+    {
+      "pmid": "33048070",
+      "doi": "10.1039/d0lc00546k",
+      "title": "Adaptable pulsatile flow generated from stem cell-derived cardiomyocytes using quantitative imaging-based signal transduction.",
+      "chunks": 330
+    },
+    {
+      "pmid": "32500020",
+      "doi": "10.3389/fonc.2020.00553",
+      "title": "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and Drug Treatment.",
+      "chunks": 348
+    },
+    {
+      "pmid": "32499946",
+      "doi": "10.1364/BOE.389164",
+      "title": "Label-free redox imaging of patient-derived organoids using selective plane illumination microscopy.",
+      "chunks": 292
+    },
+    {
+      "pmid": "32406215",
+      "doi": "10.1117/1.JBO.25.7.071203",
+      "title": "Fluorescence lifetime imaging microscopy: fundamentals and advances in instrumentation, analysis, and applications.",
+      "chunks": 641
+    },
+    {
+      "pmid": "34901585",
+      "doi": "10.1016/j.cobme.2021.100348",
+      "title": "Breast cancer immunotherapy: current biomarkers and the potential of ",
+      "chunks": 143
+    },
+    {
+      "pmid": "34457380",
+      "doi": "10.1364/BOE.428197",
+      "title": "Volumetric growth tracking of patient-derived cancer organoids using optical coherence tomography.",
+      "chunks": 250
+    },
+    {
+      "pmid": "34321477",
+      "doi": "10.1038/s41467-021-24868-1",
+      "title": "Label-free imaging for quality control of cardiomyocyte differentiation.",
+      "chunks": 253
+    },
+    {
+      "pmid": "34247457",
+      "doi": "10.1117/1.JBO.26.7.070603",
+      "title": "Recent innovations in fluorescence lifetime imaging microscopy for biology and medicine.",
+      "chunks": 185
+    },
+    {
+      "pmid": "34032035",
+      "doi": "10.1117/1.JBO.26.5.056502",
+      "title": "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.",
+      "chunks": 173
+    },
+    {
+      "pmid": "33959597",
+      "doi": "10.3389/fbioe.2021.644648",
+      "title": "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity Across Normal and Cancerous Tissue.",
+      "chunks": 174
+    },
+    {
+      "pmid": "33929445",
+      "doi": "10.1364/OL.422445",
+      "title": "Time-domain single photon-excited autofluorescence lifetime for label-free detection of T cell activation.",
+      "chunks": 128
+    },
+    {
+      "pmid": "33919802",
+      "doi": "10.3390/cancers13081873",
+      "title": "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids.",
+      "chunks": 288
+    },
+    {
+      "pmid": "33754540",
+      "doi": "10.1117/1.JBO.26.3.036005",
+      "title": "Patient-derived cancer organoid tracking with wide-field one-photon redox imaging to assess treatment response.",
+      "chunks": 329
+    },
+    {
+      "pmid": "32719514",
+      "doi": "10.1038/s41551-020-0592-z",
+      "title": "Classification of T-cell activation via autofluorescence lifetime imaging.",
+      "chunks": 371
+    },
+    {
+      "pmid": "35781966",
+      "doi": "10.1364/BOE.455783",
+      "title": "In situ autofluorescence lifetime assay of a photoreceptor stimulus response in mouse retina and human retinal organoids.",
+      "chunks": 421
+    },
+    {
+      "pmid": "35643815",
+      "doi": "10.1117/1.JBO.27.5.056505",
+      "title": "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mitochondrial polarization, and cell energetics independent of cell state.",
+      "chunks": 216
+    },
+    {
+      "pmid": "35259932",
+      "doi": "10.1146/annurev-bioeng-110220-123503",
+      "title": "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer Organoids.",
+      "chunks": 351
+    },
+    {
+      "pmid": "37885458",
+      "doi": "10.1016/j.cobme.2022.100435",
+      "title": "Label-free optical imaging and sensing for quality control of stem cell manufacturing.",
+      "chunks": 104
+    },
+    {
+      "pmid": "37342693",
+      "doi": "10.1364/BOE.489691",
+      "title": "Optical coherence tomography of human fetal membrane sub-layers during loading.",
+      "chunks": 313
+    },
+    {
+      "pmid": "37020875",
+      "doi": "10.3389/fonc.2023.1110503",
+      "title": "Single cell metabolic imaging of tumor and immune cells ",
+      "chunks": 307
+    },
+    {
+      "pmid": "36642996",
+      "doi": "10.1016/j.cobme.2022.100434",
+      "title": "Touch-free optical technologies to streamline the production of T cell therapies.",
+      "chunks": 109
+    },
+    {
+      "pmid": "39011049",
+      "doi": "10.1117/1.bios.1.1.015004",
+      "title": "Quantifying ",
+      "chunks": 396
+    },
+    {
+      "pmid": "38975793",
+      "doi": "10.1128/mbio.00727-24",
+      "title": "Metabolic changes in ",
+      "chunks": 381
+    },
+    {
+      "pmid": "38943226",
+      "doi": "10.1002/cyto.a.24883",
+      "title": "Autofluorescence lifetime flow cytometry with time-correlated single photon counting.",
+      "chunks": 346
+    },
+    {
+      "pmid": "40958004",
+      "doi": "10.1038/s41551-025-01504-7",
+      "title": "Label-free metabolic imaging monitors the fitness of chimeric antigen receptor T cells.",
+      "chunks": 1211
+    },
+    {
+      "pmid": "40920506",
+      "doi": "10.1158/0008-5472.CAN-24-4958",
+      "title": "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment of Treatment Response and Heterogeneity in Patient-Derived Cancer Organoids.",
+      "chunks": 344
+    },
+    {
+      "pmid": "40852713",
+      "doi": "10.3389/fimmu.2025.1617993",
+      "title": "Single cell autofluorescence imaging reveals immediate metabolic shifts of neutrophils with activation across biological systems.",
+      "chunks": 439
+    },
+    {
+      "pmid": "40256783",
+      "doi": "10.3389/fbioe.2025.1557021",
+      "title": "Autofluorescence lifetime imaging classifies human B and NK cell activation state.",
+      "chunks": 255
+    },
+    {
+      "pmid": "39952935",
+      "doi": "10.1038/s41598-024-82639-6",
+      "title": "Cellpose as a reliable method for single-cell segmentation of autofluorescence microscopy images.",
+      "chunks": 183
+    },
+    {
+      "pmid": "41292840",
+      "doi": "10.1101/2025.11.14.688556",
+      "title": "Autofluorescence imaging reveals the impact of cryopreservation on T cell metabolism and activation response.",
+      "chunks": 448
+    }
+  ],
+  "failed": [
+    {
+      "pmid": "37351197",
+      "doi": "10.1117/1.JBO.28.6.066502",
+      "title": "Light-sheet autofluorescence lifetime imaging with a single-photon avalanche diode array.",
+      "error": "{'paper_id': '31cecf26-2721-4ef7-aef0-1967c568f310', 'title': 'Light-sheet autofluorescence lifetime imaging with a single-photon avalanche diode array', 'chunks': 0}"
+    },
+    {
+      "pmid": "39036366",
+      "doi": "10.1117/1.bios.1.1.015002",
+      "title": "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardiomyocyte differentiation and maturation.",
+      "error": "{'paper_id': 'd6078b81-544d-4b09-a962-a541ca39296c', 'title': 'Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardiomyocyte differentiation and maturation', 'chunks': 0}"
+    },
+    {
+      "pmid": "40612252",
+      "doi": "10.1117/1.bios.2.2.025001",
+      "title": "Label-free method to monitor metabolism during long-term culture of human pluripotent stem cell derived cardiomyocytes.",
+      "error": "{'paper_id': '3eca3ca8-cfa4-47fe-a6ab-5fe4b37766c1', 'title': 'Label-free method to monitor metabolism during long-term culture of human pluripotent stem cell derived cardiomyocytes', 'chunks': 0}"
+    },
+    {
+      "pmid": "38434231",
+      "doi": "10.1117/1.JBO.29.S2.S22702",
+      "title": "Perspectives on label-free microscopy of heterogeneous and dynamic biological systems.",
+      "error": "{'paper_id': '1e2d17bf-d4b9-4fe7-ae34-16de687dc391', 'title': 'Perspectives on label-free microscopy of heterogeneous and dynamic biological systems', 'chunks': 0}"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Markdown from "react-markdown";
 import { query, type QueryResult, type Reference } from "../api";
 import CitationCard from "../components/CitationCard";
 
@@ -55,8 +56,8 @@ export default function QueryPage() {
 
       {result && (
         <div>
-          <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.6, marginBottom: "1.5rem" }}>
-            {result.answer}
+          <div style={{ lineHeight: 1.6, marginBottom: "1.5rem" }}>
+            <Markdown>{result.answer}</Markdown>
           </div>
           {result.references.length > 0 && (
             <div>

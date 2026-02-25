@@ -17,29 +17,23 @@ And this passage from {paper_citation} (Section: {section_path}):
 
 Respond in exactly this format:
 1. Relevance: <score 1-5, where 1=irrelevant, 5=directly answers the query>
-2. Summary: <query-focused summary of key information from this passage>
-3. Citation key: <author citation in format "Author et al., Year">"""
+2. Summary: <query-focused summary of key information from this passage>"""
 
 
-def _parse_rcs_response(text: str, fallback_citation: str) -> tuple[int, str, str]:
+def _parse_rcs_response(text: str) -> tuple[int, str]:
     """Parse the structured RCS response."""
     score = 0
     summary = ""
-    citation_key = fallback_citation
 
     score_match = re.search(r"Relevance:\s*(\d)", text)
     if score_match:
         score = int(score_match.group(1))
 
-    summary_match = re.search(r"Summary:\s*(.+?)(?:\n3\.|$)", text, re.DOTALL)
+    summary_match = re.search(r"Summary:\s*(.+)", text, re.DOTALL)
     if summary_match:
         summary = summary_match.group(1).strip()
 
-    citation_match = re.search(r"Citation key:\s*(.+)", text)
-    if citation_match:
-        citation_key = citation_match.group(1).strip()
-
-    return score, summary, citation_key
+    return score, summary
 
 
 def contextual_summarize(
@@ -52,7 +46,7 @@ def contextual_summarize(
     if relevance_threshold is None:
         relevance_threshold = settings.rcs_relevance_threshold
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = settings.get_anthropic_client()
     summaries: list[ContextualSummary] = []
 
     for result in results:
@@ -71,17 +65,17 @@ def contextual_summarize(
                 messages=[{"role": "user", "content": prompt}],
             )
             response_text = resp.content[0].text
+        except anthropic.AuthenticationError:
+            raise  # bad API key — caller must handle
         except Exception:
-            logger.warning("RCS call failed for chunk, skipping.")
+            logger.warning("RCS call failed for chunk, skipping.", exc_info=True)
             continue
 
-        score, summary, citation_key = _parse_rcs_response(
-            response_text, meta.get("paper_authors", "Unknown")
-        )
+        score, summary = _parse_rcs_response(response_text)
 
         if score >= relevance_threshold:
             summaries.append(ContextualSummary(
-                citation_key=citation_key,
+                citation_key=meta.get("paper_authors", "Unknown"),
                 section_path=meta.get("section_path", ""),
                 summary=summary,
                 relevance_score=score,

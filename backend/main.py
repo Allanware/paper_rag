@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -13,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 _bot_app = None
 
+_BOT_INIT_RETRIES = 5
+_BOT_INIT_DELAY = 3  # seconds between retries
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -20,7 +24,19 @@ async def lifespan(app: FastAPI):
     if backend.config.settings.telegram_bot_token:
         from backend.telegram.bot import create_bot
         _bot_app = create_bot()
-        await _bot_app.initialize()
+        for attempt in range(1, _BOT_INIT_RETRIES + 1):
+            try:
+                await _bot_app.initialize()
+                break
+            except Exception as e:
+                if attempt < _BOT_INIT_RETRIES:
+                    logger.warning(
+                        "Bot init attempt %d/%d failed: %s — retrying in %ds",
+                        attempt, _BOT_INIT_RETRIES, e, _BOT_INIT_DELAY,
+                    )
+                    await asyncio.sleep(_BOT_INIT_DELAY)
+                else:
+                    raise
         await _bot_app.start()
         await _bot_app.updater.start_polling()
     yield

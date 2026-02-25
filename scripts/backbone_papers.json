@@ -1,0 +1,416 @@
+[
+  {
+    "title": "Oxidation-reduction ratio studies of mitochondria in freeze-trapped samples. NADH and flavoprotein fluorescence signals.",
+    "authors": ["B. Chance", "B. Schoener", "R. Oshino", "F. Itshak", "Y. Nakase"],
+    "year": 1979,
+    "journal": "Journal of Biological Chemistry",
+    "doi": "10.1016/s0021-9258(17)30079-0",
+    "times_cited_by_skala_papers": 33,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "In vivo multiphoton fluorescence lifetime imaging of protein-bound and free nico", "Longitudinal optical imaging of tumor metabolism and hemodynamics.", "Optical imaging of metabolism in HER2 overexpressing breast cancer cells.", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Optical metabolic imaging quantifies heterogeneous cell populations.", "Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Autofluorescence imaging captures heterogeneous drug response differences betwee", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spa", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Breast cancer immunotherapy: current biomarkers and the potential of ", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Single cell metabolic imaging of tumor and immune cells ", "Touch-free optical technologies to streamline the production of T cell therapies", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Metabolic changes in ", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Label-free method to monitor metabolism during long-term culture of human plurip", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Fluorescence lifetime imaging of free and protein-bound NADH.",
+    "authors": ["J R Lakowicz", "H Szmacinski", "K Nowaczyk", "M L Johnson"],
+    "year": 1992,
+    "journal": "Proceedings of the National Academy of Sciences",
+    "doi": "10.1073/pnas.89.4.1271",
+    "times_cited_by_skala_papers": 31,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "In vivo multiphoton fluorescence lifetime imaging of protein-bound and free nico", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Optical metabolic imaging quantifies heterogeneous cell populations.", "Drug response in organoids generated from frozen primary tumor tissues.", "Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Single cell metabolic imaging of tumor and immune cells ", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Metabolic changes in ", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Label-free metabolic imaging monitors the fitness of chimeric antigen receptor T", "Label-free method to monitor metabolism during long-term culture of human plurip", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Segmentation-guided photon pooling enables robust single cell analysis and fast ", "An automated image analysis pipeline for wide-field optical redox imaging of pat", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Optical Imaging Using Endogenous Contrast to Assess Metabolic State",
+    "authors": ["Irene Georgakoudi", "Kyle P. Quinn"],
+    "year": 2012,
+    "journal": "Annual Review of Biomedical Engineering",
+    "doi": "10.1146/annurev-bioeng-071811-150108",
+    "times_cited_by_skala_papers": 21,
+    "citing_papers": ["Optical metabolic imaging of treatment response in human head and neck squamous ", "Optical metabolic imaging quantifies heterogeneous cell populations.", "Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spa", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Single cell metabolic imaging of tumor and immune cells ", "Label-free metabolic imaging monitors the fitness of chimeric antigen receptor T", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Autofluorescence imaging reveals the impact of cryopreservation on T cell metabo", "An automated image analysis pipeline for wide-field optical redox imaging of pat", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Picosecond fluorescence lifetime of the coenzyme of D-amino acid oxidase.",
+    "authors": ["N. Nakashima", "K. Yoshihara", "F. Tanaka", "K. Yagi"],
+    "year": 1980,
+    "journal": "Journal of Biological Chemistry",
+    "doi": "10.1016/s0021-9258(19)70779-0",
+    "times_cited_by_skala_papers": 16,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Drug response in organoids generated from frozen primary tumor tissues.", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Metabolic changes in ", "Label-free method to monitor metabolism during long-term culture of human plurip", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m"]
+  },
+  {
+    "title": "Metabolic Mapping of MCF10A Human Breast Cells via Multiphoton Fluorescence Lifetime Imaging of the Coenzyme NADH",
+    "authors": ["Damian K. Bird", "Long Yan", "Kristin M. Vrotsos", "Kevin W. Eliceiri", "Emily M. Vaughan", "Patricia J. Keely", "John G. White", "Nirmala Ramanujam"],
+    "year": 2005,
+    "journal": "Cancer Research",
+    "doi": "10.1158/0008-5472.can-04-3922",
+    "times_cited_by_skala_papers": 14,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "In vivo multiphoton fluorescence lifetime imaging of protein-bound and free nico", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spa", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m"]
+  },
+  {
+    "title": "Endogenous Two-Photon Fluorescence Imaging Elucidates Metabolic Changes Related to Enhanced Glycolysis and Glutamine Consumption in Precancerous Epithelial Tissues",
+    "authors": ["Antonio Varone", "Joanna Xylas", "Kyle P. Quinn", "Dimitra Pouli", "Gautham Sridharan", "Margaret E. McLaughlin-Drubin", "Carlo Alonzo", "Kyongbum Lee", "Karl M\u00fcnger", "Irene Georgakoudi"],
+    "year": 2014,
+    "journal": "Cancer Research",
+    "doi": "10.1158/0008-5472.can-13-2713",
+    "times_cited_by_skala_papers": 14,
+    "citing_papers": ["Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Single cell metabolic imaging of tumor and immune cells ", "Metabolic changes in ", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Perspectives on label-free microscopy of heterogeneous and dynamic biological sy"]
+  },
+  {
+    "title": "Quantitative metabolic imaging using endogenous fluorescence to detect stem cell differentiation",
+    "authors": ["Kyle P. Quinn", "Gautham V. Sridharan", "Rebecca S. Hayden", "David L. Kaplan", "Kyongbum Lee", "Irene Georgakoudi"],
+    "year": 2013,
+    "journal": "Scientific Reports",
+    "doi": "10.1038/srep03432",
+    "times_cited_by_skala_papers": 14,
+    "citing_papers": ["Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Redox imaging and optical coherence tomography of the respiratory ciliated epith", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Metabolic changes in ", "Label-free metabolic imaging monitors the fitness of chimeric antigen receptor T", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Label-free method to monitor metabolism during long-term culture of human plurip", "An automated image analysis pipeline for wide-field optical redox imaging of pat"]
+  },
+  {
+    "title": "Photothermal detection of gold nanoparticles using phase-sensitive optical coherence tomography",
+    "authors": ["Desmond C. Adler", "Shu-Wei Huang", "Robert Huber", "James G. Fujimoto"],
+    "year": 2008,
+    "journal": "Optics Express",
+    "doi": "10.1364/oe.16.004376",
+    "times_cited_by_skala_papers": 11,
+    "citing_papers": ["Photothermal optical coherence tomography of epidermal growth factor receptor in", "In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "Dual-modality photothermal optical coherence tomography and magnetic-resonance i", "Three-dimensional molecular imaging with photothermal optical coherence tomograp", "In vivo imaging of nanoparticle delivery and tumor microvasculature with multimo", "Photothermal optical lock-in optical coherence tomography for in vivo imaging.", "Depth-resolved analytical model and correction algorithm for photothermal optica", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging retinal melanin: a review of current technologies.", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical ", "Photothermal optical coherence tomography of indocyanine green in ex vivo eyes."]
+  },
+  {
+    "title": "Optical Redox Ratio Differentiates Breast Cancer Cell Lines Based on Estrogen Receptor Status",
+    "authors": ["Julie Hanson Ostrander", "Christine M. McMahon", "Siya Lem", "Stacy R. Millon", "J. Quincy Brown", "Victoria L. Seewaldt", "Nimmi Ramanujam"],
+    "year": 2010,
+    "journal": "Cancer Research",
+    "doi": "10.1158/0008-5472.can-09-2572",
+    "times_cited_by_skala_papers": 11,
+    "citing_papers": ["Optical imaging of metabolism in HER2 overexpressing breast cancer cells.", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m"]
+  },
+  {
+    "title": "Separating NADH and NADPH fluorescence in live cells and tissues using FLIM",
+    "authors": ["Thomas S. Blacker", "Zoe F. Mann", "Jonathan E. Gale", "Mathias Ziegler", "Angus J. Bain", "Gyorgy Szabadkai", "Michael R. Duchen"],
+    "year": 2014,
+    "journal": "Nature Communications",
+    "doi": "10.1038/ncomms4936",
+    "times_cited_by_skala_papers": 11,
+    "citing_papers": ["Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Autofluorescence imaging captures heterogeneous drug response differences betwee", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Volumetric growth tracking of patient-derived cancer organoids using optical coh", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Metabolic changes in ", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Two-Photon Fluorescence Spectroscopy and Microscopy of NAD(P)H and Flavoprotein",
+    "authors": ["Shaohui Huang", "Ahmed A. Heikal", "Watt W. Webb"],
+    "year": 2002,
+    "journal": "Biophysical Journal",
+    "doi": "10.1016/s0006-3495(02)75621-x",
+    "times_cited_by_skala_papers": 10,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "In vivo multiphoton fluorescence lifetime imaging of protein-bound and free nico", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Optical metabolic imaging of treatment response in human head and neck squamous ", "Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat"]
+  },
+  {
+    "title": "Principles of Fluorescence Spectroscopy",
+    "authors": ["Joseph R. Lakowicz"],
+    "year": 1999,
+    "journal": "",
+    "doi": "10.1007/978-1-4757-3061-6",
+    "times_cited_by_skala_papers": 9,
+    "citing_papers": ["In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "In vivo multiphoton fluorescence lifetime imaging of protein-bound and free nico", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "Drug response in organoids generated from frozen primary tumor tissues.", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D"]
+  },
+  {
+    "title": "Intracellular Coenzymes as Natural Biomarkers for Metabolic Activities and Mitochondrial Anomalies",
+    "authors": ["Ahmed A Heikal"],
+    "year": 2010,
+    "journal": "Biomarkers in Medicine",
+    "doi": "10.2217/bmm.10.1",
+    "times_cited_by_skala_papers": 9,
+    "citing_papers": ["Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Autofluorescence imaging identifies tumor cell-cycle status on a single-cell lev", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Touch-free optical technologies to streamline the production of T cell therapies", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Label-free method to monitor metabolism during long-term culture of human plurip"]
+  },
+  {
+    "title": "Patient-Derived Cancer Organoid Cultures to Predict Sensitivity to Chemotherapy and Radiation",
+    "authors": ["Cheri A. Pasch", "Peter F. Favreau", "Alexander E. Yueh", "Christopher P. Babiarz", "Amani A. Gillette", "Joe T. Sharick", "Mohammad Rezaul Karim", "Kwangok P. Nickel", "Alyssa K. DeZeeuw", "Carley M. Sprackling", "Philip B. Emmerich", "Rebecca A. DeStefanis", "Rosabella T. Pitera", "Susan N. Payne", "Demetra P. Korkos", "Linda Clipson", "Christine M. Walsh", "Devon Miller", "Evie H. Carchman", "Mark E. Burkard", "Kayla K. Lemmon", "Kristina A. Matkowskyj", "Michael A. Newton", "Irene M. Ong", "Michael F. Bassetti", "Randall J. Kimple", "Melissa C. Skala", "Dustin A. Deming"],
+    "year": 2019,
+    "journal": "Clinical Cancer Research",
+    "doi": "10.1158/1078-0432.ccr-18-3590",
+    "times_cited_by_skala_papers": 9,
+    "citing_papers": ["Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Breast cancer immunotherapy: current biomarkers and the potential of ", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "An automated image analysis pipeline for wide-field optical redox imaging of pat"]
+  },
+  {
+    "title": "A new look at the statistical model identification",
+    "authors": ["H. Akaike"],
+    "year": 1974,
+    "journal": "IEEE Transactions on Automatic Control",
+    "doi": "10.1109/tac.1974.1100705",
+    "times_cited_by_skala_papers": 8,
+    "citing_papers": ["Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "In vivo hyperspectral imaging of microvessel response to trastuzumab treatment i", "Optical metabolic imaging quantifies heterogeneous cell populations.", "Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids"]
+  },
+  {
+    "title": "Correlating two-photon excited fluorescence imaging of breast cancer cellular redox state with seahorse flux analysis of normalized cellular oxygen consumption",
+    "authors": ["Jue Hou", "Heather J. Wright", "Nicole Chan", "Richard Tran", "Olga V. Razorenova", "Eric O. Potma", "Bruce J. Tromberg"],
+    "year": 2016,
+    "journal": "Journal of Biomedical Optics",
+    "doi": "10.1117/1.jbo.21.6.060503",
+    "times_cited_by_skala_papers": 8,
+    "citing_papers": ["Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Imaging intratumoral metabolic heterogeneity.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Classification of T-cell activation via autofluorescence lifetime imaging.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Metabolic changes in "]
+  },
+  {
+    "title": "A Living Biobank of Breast Cancer Organoids Captures Disease Heterogeneity",
+    "authors": ["Norman Sachs", "Joep de Ligt", "Oded Kopper", "Ewa Gogola", "Gergana Bounova", "Fleur Weeber", "Anjali Vanita Balgobind", "Karin Wind", "Ana Gracanin", "Harry Begthel", "Jeroen Korving", "Ruben van Boxtel", "Alexandra Alves Duarte", "Daphne Lelieveld", "Arne van Hoeck", "Robert Frans Ernst", "Francis Blokzijl", "Isaac Johannes Nijman", "Marlous Hoogstraat", "Marieke van de Ven", "David Anthony Egan", "Vittoria Zinzalla", "Jurgen Moll", "Sylvia Fernandez Boj", "Emile Eugene Voest", "Lodewyk Wessels", "Paul Joannes van Diest", "Sven Rottenberg", "Robert Gerhardus Jacob Vries", "Edwin Cuppen", "Hans Clevers"],
+    "year": 2018,
+    "journal": "Cell",
+    "doi": "10.1016/j.cell.2017.11.010",
+    "times_cited_by_skala_papers": 8,
+    "citing_papers": ["Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Breast cancer immunotherapy: current biomarkers and the potential of ", "Volumetric growth tracking of patient-derived cancer organoids using optical coh", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment "]
+  },
+  {
+    "title": "Evaluating Cell Metabolism Through Autofluorescence Imaging of NAD(P)H and FAD",
+    "authors": ["Olivia I. Kolenc", "Kyle P. Quinn"],
+    "year": 2019,
+    "journal": "Antioxidants & Redox Signaling",
+    "doi": "10.1089/ars.2017.7451",
+    "times_cited_by_skala_papers": 8,
+    "citing_papers": ["Volumetric growth tracking of patient-derived cancer organoids using optical coh", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Single cell metabolic imaging of tumor and immune cells ", "Metabolic changes in ", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Label-free method to monitor metabolism during long-term culture of human plurip", "Autofluorescence imaging reveals the impact of cryopreservation on T cell metabo", "Autofluorescence imaging reveals the impact of cryopreservation on T cell metabo"]
+  },
+  {
+    "title": "Cellpose 2.0: how to train your own model",
+    "authors": ["Marius Pachitariu", "Carsen Stringer"],
+    "year": 2022,
+    "journal": "Nature Methods",
+    "doi": "10.1038/s41592-022-01663-4",
+    "times_cited_by_skala_papers": 8,
+    "citing_papers": ["Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Single cell autofluorescence imaging reveals immediate metabolic shifts of neutr", "Label-free method to monitor metabolism during long-term culture of human plurip", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Perspectives on label-free microscopy of heterogeneous and dynamic biological sy", "Segmentation-guided photon pooling enables robust single cell analysis and fast ", "An automated image analysis pipeline for wide-field optical redox imaging of pat", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Fluorescence Spectroscopy of Neoplastic and Non-Neoplastic Tissues",
+    "authors": ["Nirmala Ramanujam"],
+    "year": 2000,
+    "journal": "Neoplasia",
+    "doi": "10.1038/sj.neo.7900077",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Investigation of fiber-optic probe designs for optical spectroscopic diagnosis o", "Multiphoton microscopy of endogenous fluorescence differentiates normal, precanc", "Longitudinal optical imaging of tumor metabolism and hemodynamics.", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Autofluorescence flow sorting of breast cancer cell metabolism.", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Three-Dimensional High-Resolution Imaging of Gold Nanorods Uptake in Sentinel Lymph Nodes",
+    "authors": ["Yeongri Jung", "Roberto Reif", "Yaguang Zeng", "Ruikang K. Wang"],
+    "year": 2011,
+    "journal": "Nano Letters",
+    "doi": "10.1021/nl2014394",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "In vivo imaging of nanoparticle delivery and tumor microvasculature with multimo", "Photothermal optical lock-in optical coherence tomography for in vivo imaging.", "Depth-resolved analytical model and correction algorithm for photothermal optica", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical ", "Photothermal optical coherence tomography of indocyanine green in ex vivo eyes."]
+  },
+  {
+    "title": "Optical redox ratio identifies metastatic potential-dependent changes in breast cancer cell metabolism",
+    "authors": ["Kinan Alhallak", "Lisa G. Rebello", "Timothy J. Muldoon", "Kyle P. Quinn", "Narasimhan Rajaram"],
+    "year": 2016,
+    "journal": "Biomedical Optics Express",
+    "doi": "10.1364/boe.7.004364",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Autofluorescence imaging captures heterogeneous drug response differences betwee", "Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Imaging intratumoral metabolic heterogeneity.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Metabolic changes in "]
+  },
+  {
+    "title": "The Phasor Approach to Fluorescence Lifetime Imaging Analysis",
+    "authors": ["Michelle A. Digman", "Valeria R. Caiolfa", "Moreno Zamai", "Enrico Gratton"],
+    "year": 2008,
+    "journal": "Biophysical Journal",
+    "doi": "10.1529/biophysj.107.120154",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Time-domain single photon-excited autofluorescence lifetime for label-free detec", "In situ autofluorescence lifetime assay of a photoreceptor stimulus response in ", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "FLIM Playground: An interactive, end-to-end graphical user interface for analyzi"]
+  },
+  {
+    "title": "Patient-derived organoids model treatment response of metastatic gastrointestinal cancers",
+    "authors": ["Georgios Vlachogiannis", "Somaieh Hedayat", "Alexandra Vatsiou", "Yann Jamin", "Javier Fern\u00e1ndez-Mateos", "Khurum Khan", "Andrea Lampis", "Katherine Eason", "Ian Huntingford", "Rosemary Burke", "Mihaela Rata", "Dow-Mu Koh", "Nina Tunariu", "David Collins", "Sanna Hulkki-Wilson", "Chanthirika Ragulan", "Inmaculada Spiteri", "Sing Yu Moorcraft", "Ian Chau", "Sheela Rao", "David Watkins", "Nicos Fotiadis", "Maria Bali", "Mahnaz Darvish-Damavandi", "Hazel Lote", "Zakaria Eltahir", "Elizabeth C. Smyth", "Ruwaida Begum", "Paul A. Clarke", "Jens C. Hahne", "Mitchell Dowsett", "Johann de Bono", "Paul Workman", "Anguraj Sadanandam", "Matteo Fassan", "Owen J. Sansom", "Suzanne Eccles", "Naureen Starling", "Chiara Braconi", "Andrea Sottoriva", "Simon P. Robinson", "David Cunningham", "Nicola Valeri"],
+    "year": 2018,
+    "journal": "Science",
+    "doi": "10.1126/science.aao2774",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Label-free redox imaging of patient-derived organoids using selective plane illu", "Volumetric growth tracking of patient-derived cancer organoids using optical coh", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "An automated image analysis pipeline for wide-field optical redox imaging of pat"]
+  },
+  {
+    "title": "New Effect Size Rules of Thumb",
+    "authors": ["Shlomo S. Sawilowsky"],
+    "year": 2009,
+    "journal": "Journal of Modern Applied Statistical Methods",
+    "doi": "10.22237/jmasm/1257035100",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Single cell metabolic imaging of tumor and immune cells ", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "In vivo fluorescence lifetime imaging of macrophage intracellular metabolism during wound responses in zebrafish",
+    "authors": ["Veronika Miskolci", "Kelsey E Tweed", "Michael R Lasarev", "Emily C Britt", "Alex J Walsh", "Landon J Zimmerman", "Courtney E McDougal", "Mark R Cronan", "Jing Fan", "John-Demian Sauer", "Melissa C Skala", "Anna Huttenlocher"],
+    "year": 2022,
+    "journal": "eLife",
+    "doi": "10.7554/elife.66080",
+    "times_cited_by_skala_papers": 7,
+    "citing_papers": ["Single cell metabolic imaging of tumor and immune cells ", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Metabolic changes in ", "Single cell autofluorescence imaging reveals immediate metabolic shifts of neutr", "Autofluorescence lifetime imaging classifies human B and NK cell activation stat", "Perspectives on label-free microscopy of heterogeneous and dynamic biological sy", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Photothermal optical coherence tomography in ex vivo human breast tissues using gold nanoshells",
+    "authors": ["Chao Zhou", "Tsung-Han Tsai", "Desmond C. Adler", "Hsiang-Chieh Lee", "David W. Cohen", "Amy Mondelblatt", "Yihong Wang", "James L. Connolly", "James G. Fujimoto"],
+    "year": 2010,
+    "journal": "Optics Letters",
+    "doi": "10.1364/ol.35.000700",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "Dual-modality photothermal optical coherence tomography and magnetic-resonance i", "Photothermal optical lock-in optical coherence tomography for in vivo imaging.", "Depth-resolved analytical model and correction algorithm for photothermal optica", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical "]
+  },
+  {
+    "title": "Depth profiling of photothermal compound concentrations using phase sensitive optical coherence tomography",
+    "authors": ["Guangying Guan", "Roberto Reif", "Zhihong Huang", "Ruikang K. Wang"],
+    "year": 2011,
+    "journal": "Journal of Biomedical Optics",
+    "doi": "10.1117/1.3659211",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "In vivo imaging of nanoparticle delivery and tumor microvasculature with multimo", "Photothermal optical lock-in optical coherence tomography for in vivo imaging.", "Depth-resolved analytical model and correction algorithm for photothermal optica", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical "]
+  },
+  {
+    "title": "Optical detection of indocyanine green encapsulated biocompatible poly (lactic-co-glycolic) acid nanoparticles with photothermal optical coherence tomography",
+    "authors": ["Hrebesh M. Subhash", "Hui Xie", "Jeffrey W. Smith", "Owen J. T. McCarty"],
+    "year": 2012,
+    "journal": "Optics Letters",
+    "doi": "10.1364/ol.37.000981",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "In vivo imaging of nanoparticle delivery and tumor microvasculature with multimo", "Depth-resolved analytical model and correction algorithm for photothermal optica", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical ", "Photothermal optical coherence tomography of indocyanine green in ex vivo eyes."]
+  },
+  {
+    "title": "On the Origin of Cancer Cells",
+    "authors": ["Otto Warburg"],
+    "year": 1956,
+    "journal": "Science",
+    "doi": "10.1126/science.123.3191.309",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Optical imaging of metabolism in HER2 overexpressing breast cancer cells.", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "Optical metabolic imaging of treatment response in human head and neck squamous ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Single cell metabolic imaging of tumor and immune cells "]
+  },
+  {
+    "title": "Organoid Models of Human and Mouse Ductal Pancreatic Cancer",
+    "authors": ["Sylvia F. Boj", "Chang-Il Hwang", "Lindsey A. Baker", "Iok In Christine Chio", "Dannielle D. Engle", "Vincenzo Corbo", "Myrthe Jager", "Mariano Ponz-Sarvise", "Herv\u00e9 Tiriac", "Mona S. Spector", "Ana Gracanin", "Tobiloba Oni", "Kenneth H. Yu", "Ruben van Boxtel", "Meritxell Huch", "Keith D. Rivera", "John P. Wilson", "Michael E. Feigin", "Daniel \u00d6hlund", "Abram Handly-Santana", "Christine M. Ardito-Abraham", "Michael Ludwig", "Ela Elyada", "Brinda Alagesan", "Giulia Biffi", "Georgi N. Yordanov", "Bethany Delcuze", "Brianna Creighton", "Kevin Wright", "Youngkyu Park", "Folkert H.M. Morsink", "I. Quintus Molenaar", "Inne H. Borel Rinkes", "Edwin Cuppen", "Yuan Hao", "Ying Jin", "Isaac J. Nijman", "Christine Iacobuzio-Donahue", "Steven D. Leach", "Darryl J. Pappin", "Molly Hammell", "David S. Klimstra", "Olca Basturk", "Ralph H. Hruban", "George Johan Offerhaus", "Robert G.J. Vries", "Hans Clevers", "David A. Tuveson"],
+    "year": 2015,
+    "journal": "Cell",
+    "doi": "10.1016/j.cell.2014.12.021",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Optical Imaging of Drug-Induced Metabolism Changes in Murine and Human Pancreati", "Functional Optical Imaging of Primary Human Tumor Organoids: Development of a Pe", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Breast cancer immunotherapy: current biomarkers and the potential of ", "Technologies to Assess Drug Response and Heterogeneity in Patient-Derived Cancer"]
+  },
+  {
+    "title": "Two-Photon Microscopy for Non-Invasive, Quantitative Monitoring of Stem Cell Differentiation",
+    "authors": ["William L. Rice", "David L. Kaplan", "Irene Georgakoudi"],
+    "year": 2010,
+    "journal": "PLoS ONE",
+    "doi": "10.1371/journal.pone.0010075",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Protein-bound NAD(P)H Lifetime is Sensitive to Multiple Fates of Glucose Carbon.", "Label-free imaging for quality control of cardiomyocyte differentiation.", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Label-free method to monitor metabolism during long-term culture of human plurip"]
+  },
+  {
+    "title": "Organotypic microfluidic breast cancer model reveals starvation-induced spatial-temporal metabolic adaptations",
+    "authors": ["Jose M. Ayuso", "Amani Gillette", "Karina Lugo-Cintr\u00f3n", "Suehelay Acevedo-Acevedo", "Ismael Gomez", "Molly Morgan", "Tiffany Heaster", "Kari B. Wisinski", "Sean P. Palecek", "Melissa C. Skala", "David J. Beebe"],
+    "year": 2018,
+    "journal": "EBioMedicine",
+    "doi": "10.1016/j.ebiom.2018.10.046",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Tumor-on-a-chip: a microfluidic model to study cell response to environmental gr", "Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spa", "Breast cancer immunotherapy: current biomarkers and the potential of ", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Single cell metabolic imaging of tumor and immune cells "]
+  },
+  {
+    "title": "Two-photon FLIM of NAD(P)H and FAD in mesenchymal stem cells undergoing either osteogenic or chondrogenic differentiation",
+    "authors": ["Aleksandra V. Meleshina", "Varvara V. Dudenkova", "Alena S. Bystrova", "Daria S. Kuznetsova", "Marina V. Shirmanova", "Elena V. Zagaynova"],
+    "year": 2017,
+    "journal": "Stem Cell Research & Therapy",
+    "doi": "10.1186/s13287-017-0484-7",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Label-free imaging for quality control of cardiomyocyte differentiation.", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Label-free optical imaging and sensing for quality control of stem cell manufact", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Label-free method to monitor metabolism during long-term culture of human plurip"]
+  },
+  {
+    "title": "Cellpose: a generalist algorithm for cellular segmentation",
+    "authors": ["Carsen Stringer", "Tim Wang", "Michalis Michaelos", "Marius Pachitariu"],
+    "year": 2021,
+    "journal": "Nature Methods",
+    "doi": "10.1038/s41592-020-01018-x",
+    "times_cited_by_skala_papers": 6,
+    "citing_papers": ["Single cell metabolic imaging of tumor and immune cells ", "Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun", "Label-free method to monitor metabolism during long-term culture of human plurip", "Segmentation-guided photon pooling enables robust single cell analysis and fast ", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "Autofluorescence Microscopy of Fresh Cervical-Tissue Sections Reveals Alterations in Tissue Biochemistry with Dysplasia",
+    "authors": ["Rebekah Drezek", "Carrie Brookner", "Ina Pavlova", "Iouri Boiko", "Anais Malpica", "Reuben Lotan", "Michele Follen", "Rebecca Richards-Kortum"],
+    "year": 2001,
+    "journal": "Photochemistry and Photobiology",
+    "doi": "10.1562/0031-8655(2001)0730636amofct2.0.co2",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Investigation of fiber-optic probe designs for optical spectroscopic diagnosis o", "Multiphoton microscopy of endogenous fluorescence differentiates normal, precanc", "In vivo multiphoton microscopy of NADH and FAD redox states, fluorescence lifeti", "Optical imaging of metabolism in HER2 overexpressing breast cancer cells.", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea"]
+  },
+  {
+    "title": "Speckle variance detection of microvasculature using swept-source optical coherence tomography",
+    "authors": ["Adrian Mariampillai", "Beau A. Standish", "Eduardo H. Moriyama", "Mamta Khurana", "Nigel R. Munce", "Michael K. K. Leung", "James Jiang", "Alex Cable", "Brian C. Wilson", "I. Alex Vitkin", "Victor X. D. Yang"],
+    "year": 2008,
+    "journal": "Optics Letters",
+    "doi": "10.1364/ol.33.001530",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Combined hyperspectral and spectral domain optical coherence tomography microsco", "Quantitative optical imaging of vascular response in vivo in a model of peripher", "Quantifying the vascular response to ischemia with speckle variance optical cohe", "In vivo imaging of nanoparticle delivery and tumor microvasculature with multimo", "Photothermal optical lock-in optical coherence tomography for in vivo imaging."]
+  },
+  {
+    "title": "Ultrahigh-resolution, high-speed, Fourier domain optical coherence tomography and methods for dispersion compensation",
+    "authors": ["Maciej Wojtkowski", "Vivek J. Srinivasan", "Tony H. Ko", "James G. Fujimoto", "Andrzej Kowalczyk", "Jay S. Duker"],
+    "year": 2004,
+    "journal": "Optics Express",
+    "doi": "10.1364/opex.12.002404",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["In vivo photothermal optical coherence tomography of gold nanorod contrast agent", "Photothermal optical lock-in optical coherence tomography for in vivo imaging.", "In vivo photothermal optical coherence tomography of endogenous and exogenous co", "Imaging Melanin Distribution in the Zebrafish Retina Using Photothermal Optical ", "Photothermal optical coherence tomography of indocyanine green in ex vivo eyes."]
+  },
+  {
+    "title": "Human Breast Cancer Cells Selected for Resistance to Trastuzumab In vivo Overexpress Epidermal Growth Factor Receptor and ErbB Ligands and Remain Dependent on the ErbB Receptor Network",
+    "authors": ["Christoph A. Ritter", "Marianela Perez-Torres", "Cammie Rinehart", "Marta Guix", "Teresa Dugger", "Jeffrey A. Engelman", "Carlos L. Arteaga"],
+    "year": 2007,
+    "journal": "Clinical Cancer Research",
+    "doi": "10.1158/1078-0432.ccr-07-0701",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Optical imaging of metabolism in HER2 overexpressing breast cancer cells.", "Optical metabolic imaging identifies glycolytic levels, subtypes, and early-trea", "Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "In vivo hyperspectral imaging of microvessel response to trastuzumab treatment i", "Drug response in organoids generated from frozen primary tumor tissues."]
+  },
+  {
+    "title": "An automated image processing routine for segmentation of cell cytoplasms in high-resolution autofluorescence images",
+    "authors": ["Walsh"],
+    "year": "2014",
+    "journal": "SPIE Proc",
+    "doi": null,
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Quantitative optical imaging of primary tumor organoid metabolism predicts drug ", "In Vivo Autofluorescence Imaging of Tumor Heterogeneity in Response to Treatment", "Metabolic Imaging of Head and Neck Cancer Organoids.", "Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment "]
+  },
+  {
+    "title": "Autofluorescence lifetime imaging of cellular metabolism: Sensitivity toward cell density, pH, intracellular, and intercellular heterogeneity",
+    "authors": ["Jenu V. Chacko", "Kevin W. Eliceiri"],
+    "year": 2019,
+    "journal": "Cytometry Part A",
+    "doi": "10.1002/cyto.a.23603",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Quantitative Spatial Analysis of Metabolic Heterogeneity Across ", "Extracellular pH affects the fluorescence lifetimes of metabolic co-factors.", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Touch-free optical technologies to streamline the production of T cell therapies", "Autofluorescence lifetime flow cytometry with time-correlated single photon coun"]
+  },
+  {
+    "title": "CellProfiler: image analysis software for identifying and quantifying cell phenotypes",
+    "authors": ["Anne E Carpenter", "Thouis R Jones", "Michael R Lamprecht", "Colin Clarke", "In Han Kang", "Ola Friman", "David A Guertin", "Joo Han Chang", "Robert A Lindquist", "Jason Moffat", "Polina Golland", "David M Sabatini"],
+    "year": 2006,
+    "journal": "Genome Biology",
+    "doi": "10.1186/gb-2006-7-10-r100",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "Perspectives on label-free microscopy of heterogeneous and dynamic biological sy"]
+  },
+  {
+    "title": "Primary, Secondary, and Meta-Analysis of Research",
+    "authors": ["GENE V GLASS"],
+    "year": 1976,
+    "journal": "Educational Researcher",
+    "doi": "10.3102/0013189x005010003",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Cellular Metabolic Heterogeneity In Vivo Is Recapitulated in Tumor Organoids.", "Metabolic Heterogeneity in Patient Tumor-Derived Organoids by Primary Site and D", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Cellpose as a reliable method for single-cell segmentation of autofluorescence m", "FLIM Playground: An interactive, end-to-end graphical user interface for analyzi"]
+  },
+  {
+    "title": "Multicolor two-photon imaging of endogenous fluorophores in living tissues by wavelength mixing",
+    "authors": ["Chiara Stringari", "Lamiae Abdeladim", "Guy Malkinson", "Pierre Mahou", "Xavier Solinas", "Isabelle Lamarre", "S\u00e9bastien Brizion", "Jean-Baptiste Galey", "Willy Supatto", "Renaud Legouis", "Ana-Maria Pena", "Emmanuel Beaurepaire"],
+    "year": 2017,
+    "journal": "Scientific Reports",
+    "doi": "10.1038/s41598-017-03359-8",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Autofluorescence Imaging of 3D Tumor-Macrophage Microscale Cultures Resolves Spa", "Intravital Metabolic Autofluorescence Imaging Captures Macrophage Heterogeneity ", "Single cell metabolic imaging of tumor and immune cells ", "Single cell autofluorescence imaging reveals immediate metabolic shifts of neutr", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  },
+  {
+    "title": "NAD(H) and NADP(H) Redox Couples and Cellular Energy Metabolism",
+    "authors": ["Wusheng Xiao", "Rui-Sheng Wang", "Diane E. Handy", "Joseph Loscalzo"],
+    "year": 2018,
+    "journal": "Antioxidants & Redox Signaling",
+    "doi": "10.1089/ars.2017.7216",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Autofluorescence Imaging of Treatment Response in Neuroendocrine Tumor Organoids", "Inhibition of B-cell lymphoma 2 family proteins alters optical redox ratio, mito", "Metabolic changes in ", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Label-free method to monitor metabolism during long-term culture of human plurip"]
+  },
+  {
+    "title": "Label-Free Optical Metabolic Imaging in Cells and Tissues",
+    "authors": ["Irene Georgakoudi", "Kyle P. Quinn"],
+    "year": 2023,
+    "journal": "Annual Review of Biomedical Engineering",
+    "doi": "10.1146/annurev-bioeng-071516-044730",
+    "times_cited_by_skala_papers": 5,
+    "citing_papers": ["Optical redox imaging to screen synthetic hydrogels for stem cell-derived cardio", "Wide-Field Optical Redox Imaging with Leading-Edge Detection Enables Assessment ", "Single cell autofluorescence imaging reveals immediate metabolic shifts of neutr", "Label-free method to monitor metabolism during long-term culture of human plurip", "Divergent role of CD8 T cells with distinct metabolic phenotypes during curative"]
+  }
+]

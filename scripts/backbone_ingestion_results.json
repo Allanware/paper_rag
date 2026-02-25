@@ -1,0 +1,229 @@
+{
+  "ingested": [
+    {
+      "pmid": "1741380",
+      "doi": "10.1073/pnas.89.4.1271",
+      "title": "Fluorescence lifetime imaging of free and protein-bound NADH.",
+      "chunks": 108
+    },
+    {
+      "pmid": "22607264",
+      "doi": "10.1146/annurev-bioeng-071811-150108",
+      "title": "Optical Imaging Using Endogenous Contrast to Assess Metabolic State",
+      "chunks": 458
+    },
+    {
+      "pmid": "16204046",
+      "doi": "10.1158/0008-5472.can-04-3922",
+      "title": "Metabolic Mapping of MCF10A Human Breast Cells via Multiphoton Fluorescence Lifetime Imaging of the Coenzyme NADH",
+      "chunks": 520
+    },
+    {
+      "pmid": "24686167",
+      "doi": "10.1158/0008-5472.can-13-2713",
+      "title": "Endogenous Two-Photon Fluorescence Imaging Elucidates Metabolic Changes Related to Enhanced Glycolysis and Glutamine Consumption in Precancerous Epithelial Tissues",
+      "chunks": 201
+    },
+    {
+      "pmid": "24305550",
+      "doi": "10.1038/srep03432",
+      "title": "Quantitative metabolic imaging using endogenous fluorescence to detect stem cell differentiation",
+      "chunks": 157
+    },
+    {
+      "pmid": "18542535",
+      "doi": "10.1364/oe.16.004376",
+      "title": "Photothermal detection of gold nanoparticles using phase-sensitive optical coherence tomography",
+      "chunks": 322
+    },
+    {
+      "pmid": "20460512",
+      "doi": "10.1158/0008-5472.can-09-2572",
+      "title": "Optical Redox Ratio Differentiates Breast Cancer Cell Lines Based on Estrogen Receptor Status",
+      "chunks": 157
+    },
+    {
+      "pmid": "24874098",
+      "doi": "10.1038/ncomms4936",
+      "title": "Separating NADH and NADPH fluorescence in live cells and tissues using FLIM",
+      "chunks": 250
+    },
+    {
+      "pmid": "11964266",
+      "doi": "10.1016/s0006-3495(02)75621-x",
+      "title": "Two-Photon Fluorescence Spectroscopy and Microscopy of NAD(P)H and Flavoprotein",
+      "chunks": 234
+    },
+    {
+      "pmid": "20406068",
+      "doi": "10.2217/bmm.10.1",
+      "title": "Intracellular Coenzymes as Natural Biomarkers for Metabolic Activities and Mitochondrial Anomalies",
+      "chunks": 445
+    },
+    {
+      "pmid": "31175091",
+      "doi": "10.1158/1078-0432.ccr-18-3590",
+      "title": "Patient-Derived Cancer Organoid Cultures to Predict Sensitivity to Chemotherapy and Radiation",
+      "chunks": 561
+    },
+    {
+      "pmid": "27300321",
+      "doi": "10.1117/1.jbo.21.6.060503",
+      "title": "Correlating two-photon excited fluorescence imaging of breast cancer cellular redox state with seahorse flux analysis of normalized cellular oxygen consumption",
+      "chunks": 84
+    },
+    {
+      "pmid": "29268621",
+      "doi": "10.1089/ars.2017.7451",
+      "title": "Evaluating Cell Metabolism Through Autofluorescence Imaging of NAD(P)H and FAD",
+      "chunks": 307
+    },
+    {
+      "pmid": "36344832",
+      "doi": "10.1038/s41592-022-01663-4",
+      "title": "Cellpose 2.0: how to train your own model",
+      "chunks": 242
+    },
+    {
+      "pmid": "21667930",
+      "doi": "10.1021/nl2014394",
+      "title": "Three-Dimensional High-Resolution Imaging of Gold Nanorods Uptake in Sentinel Lymph Nodes",
+      "chunks": 119
+    },
+    {
+      "pmid": "27895979",
+      "doi": "10.1364/boe.7.004364",
+      "title": "Optical redox ratio identifies metastatic potential-dependent changes in breast cancer cell metabolism",
+      "chunks": 169
+    },
+    {
+      "pmid": "17981902",
+      "doi": "10.1529/biophysj.107.120154",
+      "title": "The Phasor Approach to Fluorescence Lifetime Imaging Analysis",
+      "chunks": 54
+    },
+    {
+      "pmid": "29472484",
+      "doi": "10.1126/science.aao2774",
+      "title": "Patient-derived organoids model treatment response of metastatic gastrointestinal cancers",
+      "chunks": 229
+    },
+    {
+      "pmid": "20195324",
+      "doi": "10.1364/ol.35.000700",
+      "title": "Photothermal optical coherence tomography in ex vivo human breast tissues using gold nanoshells",
+      "chunks": 86
+    },
+    {
+      "pmid": "22191920",
+      "doi": "10.1117/1.3659211",
+      "title": "Depth profiling of photothermal compound concentrations using phase sensitive optical coherence tomography",
+      "chunks": 208
+    },
+    {
+      "pmid": "22378459",
+      "doi": "10.1364/ol.37.000981",
+      "title": "Optical detection of indocyanine green encapsulated biocompatible poly (lactic-co-glycolic) acid nanoparticles with photothermal optical coherence tomography",
+      "chunks": 77
+    },
+    {
+      "pmid": "25557080",
+      "doi": "10.1016/j.cell.2014.12.021",
+      "title": "Organoid Models of Human and Mouse Ductal Pancreatic Cancer",
+      "chunks": 402
+    },
+    {
+      "pmid": "20419124",
+      "doi": "10.1371/journal.pone.0010075",
+      "title": "Two-Photon Microscopy for Non-Invasive, Quantitative Monitoring of Stem Cell Differentiation",
+      "chunks": 236
+    },
+    {
+      "pmid": "30482722",
+      "doi": "10.1016/j.ebiom.2018.10.046",
+      "title": "Organotypic microfluidic breast cancer model reveals starvation-induced spatial-temporal metabolic adaptations",
+      "chunks": 315
+    },
+    {
+      "pmid": "28129796",
+      "doi": "10.1186/s13287-017-0484-7",
+      "title": "Two-photon FLIM of NAD(P)H and FAD in mesenchymal stem cells undergoing either osteogenic or chondrogenic differentiation",
+      "chunks": 287
+    },
+    {
+      "pmid": "33318659",
+      "doi": "10.1038/s41592-020-01018-x",
+      "title": "Cellpose: a generalist algorithm for cellular segmentation",
+      "chunks": 276
+    },
+    {
+      "pmid": "18594688",
+      "doi": "10.1364/ol.33.001530",
+      "title": "Speckle variance detection of microvasculature using swept-source optical coherence tomography",
+      "chunks": 157
+    },
+    {
+      "pmid": "19475077",
+      "doi": "10.1364/opex.12.002404",
+      "title": "Ultrahigh-resolution, high-speed, Fourier domain optical coherence tomography and methods for dispersion compensation",
+      "chunks": 116
+    },
+    {
+      "pmid": "30296355",
+      "doi": "10.1002/cyto.a.23603",
+      "title": "Autofluorescence lifetime imaging of cellular metabolism: Sensitivity toward cell density, pH, intracellular, and intercellular heterogeneity",
+      "chunks": 289
+    },
+    {
+      "pmid": "17076895",
+      "doi": "10.1186/gb-2006-7-10-r100",
+      "title": "CellProfiler: image analysis software for identifying and quantifying cell phenotypes",
+      "chunks": 291
+    },
+    {
+      "pmid": "28630487",
+      "doi": "10.1038/s41598-017-03359-8",
+      "title": "Multicolor two-photon imaging of endogenous fluorophores in living tissues by wavelength mixing",
+      "chunks": 223
+    },
+    {
+      "pmid": "28648096",
+      "doi": "10.1089/ars.2017.7216",
+      "title": "NAD(H) and NADP(H) Redox Couples and Cellular Energy Metabolism",
+      "chunks": 464
+    },
+    {
+      "pmid": "37104650",
+      "doi": "10.1146/annurev-bioeng-071516-044730",
+      "title": "Label-Free Optical Metabolic Imaging in Cells and Tissues",
+      "chunks": 427
+    }
+  ],
+  "no_pdf": [],
+  "failed": [
+    {
+      "pmid": "",
+      "doi": "10.1109/tac.1974.1100705",
+      "title": "A new look at the statistical model identification",
+      "error": "MPS backend out of memory (MPS allocated: 12.60 GiB, other allocations: 5.37 GiB, max allowed: 20.13 GiB). Tried to allocate 2.68 GiB on private pool. Use PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 to disable upper limit for memory allocations (may cause system failure)."
+    },
+    {
+      "pmid": "10933071",
+      "doi": "10.1038/sj.neo.7900077",
+      "title": "Fluorescence Spectroscopy of Neoplastic and Non-Neoplastic Tissues",
+      "error": "MPS backend out of memory (MPS allocated: 19.51 GiB, other allocations: 5.75 MiB, max allowed: 20.13 GiB). Tried to allocate 1014.26 MiB on private pool. Use PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 to disable upper limit for memory allocations (may cause system failure)."
+    },
+    {
+      "pmid": "35200139",
+      "doi": "10.7554/elife.66080",
+      "title": "In vivo fluorescence lifetime imaging of macrophage intracellular metabolism during wound responses in zebrafish",
+      "error": "MPS backend out of memory (MPS allocated: 15.22 GiB, other allocations: 3.58 GiB, max allowed: 20.13 GiB). Tried to allocate 1.79 GiB on private pool. Use PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 to disable upper limit for memory allocations (may cause system failure)."
+    },
+    {
+      "pmid": "17699871",
+      "doi": "10.1158/1078-0432.ccr-07-0701",
+      "title": "Human Breast Cancer Cells Selected for Resistance to Trastuzumab <i>In vivo</i> Overexpress Epidermal Growth Factor Receptor and ErbB Ligands and Remain Dependent on the ErbB Receptor Network",
+      "error": "MPS backend out of memory (MPS allocated: 17.08 GiB, other allocations: 6.59 MiB, max allowed: 20.13 GiB). Tried to allocate 3.42 GiB on private pool. Use PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 to disable upper limit for memory allocations (may cause system failure)."
+    }
+  ]
+}

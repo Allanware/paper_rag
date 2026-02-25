@@ -4,6 +4,13 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
+
+# Monkey-patch PdfHyperlink to accept bare URLs (e.g. www.example.com)
+# before any Docling import triggers model validation.
+from docling_core.types.doc.page import PdfHyperlink as _PdfHyperlink
+_PdfHyperlink.model_fields["uri"].annotation = Optional[str]
+_PdfHyperlink.model_rebuild(force=True)
 
 from docling.datamodel.base_models import InputFormat
 from docling.datamodel.pipeline_options import (
@@ -49,7 +56,7 @@ def parse_pdf(pdf_path: Path) -> ParsedDocument:
         }
     )
 
-    result = converter.convert(str(pdf_path))
+    result = converter.convert(str(pdf_path), raises_on_error=False)
     doc = result.document
 
     # Extract title: Docling uses 'name' on DoclingDocument

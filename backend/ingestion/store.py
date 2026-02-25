@@ -134,6 +134,7 @@ class DocumentStore:
                     "paper_title": m["paper_title"],
                     "paper_authors": m["paper_authors"],
                     "paper_year": m["paper_year"],
+                    "paper_doi": m.get("paper_doi", ""),
                     "projects": m.get("projects", "[]"),
                     "chunk_count": 0,
                     "created_at": m.get("created_at", ""),

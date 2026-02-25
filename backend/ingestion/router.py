@@ -60,6 +60,7 @@ async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | Non
             chunk_type=c["chunk_type"],
             chunk_index=i,
             projects=json.dumps(projects),
+            paper_doi=paper.doi or "",
         )
         for i, c in enumerate(chunks)
     ]
