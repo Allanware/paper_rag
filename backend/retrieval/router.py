@@ -3,6 +3,7 @@ import re
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from backend.models import SearchResult
 from backend.retrieval.search import retrieve
 from backend.retrieval.generator import generate_answer
 from backend.retrieval.feedback import self_feedback_loop
@@ -17,9 +18,49 @@ class QueryRequest(BaseModel):
     top_k: int = 15
 
 
-def _extract_cited_keys(answer: str) -> set[str]:
-    """Extract all [Author et al., Year] citation keys from the answer."""
-    return set(re.findall(r"\[([^\]]+?\,\s*\d{4})\]", answer))
+_REFS_HEADING_RE = re.compile(
+    r"\n\s*(?:#{1,3}\s*)?(?:\*\*)?(?:References|Bibliography)(?:\*\*)?:?\s*\n",
+    re.IGNORECASE,
+)
+
+
+def _normalize_key(key: str) -> str:
+    """Normalize a citation key for fuzzy matching against metadata."""
+    key = re.sub(r"\s+", " ", key.strip())
+    key = key.replace(" and ", " & ")
+    return key
+
+
+def _build_score_map(results: list[SearchResult]) -> dict[str, float]:
+    """Map normalized citation key → best reranker score across chunks."""
+    scores: dict[str, float] = {}
+    for r in results:
+        key = _normalize_key(r.metadata.get("paper_authors", ""))
+        if key and (key not in scores or r.score > scores[key]):
+            scores[key] = r.score
+    return scores
+
+
+def _inject_scores(answer: str, score_map: dict[str, float]) -> str:
+    """Append relevance scores to each entry in the References section."""
+    match = _REFS_HEADING_RE.search(answer)
+    if not match:
+        return answer
+
+    before = answer[: match.end()]
+    refs_text = answer[match.end() :]
+
+    lines = refs_text.split("\n")
+    new_lines = []
+    for line in lines:
+        norm_line = _normalize_key(line)
+        for key, score in score_map.items():
+            if key in norm_line:
+                line = f"{line.rstrip()} (relevance: {score:.2f})"
+                break
+        new_lines.append(line)
+
+    return before + "\n".join(new_lines)
 
 
 @router.post("/query")
@@ -41,27 +82,8 @@ async def query(req: QueryRequest):
     # Stage 5: Citation verification
     verified_answer = verify_citations(answer, results)
 
-    # Build references filtered to only cited papers
-    cited_keys = _extract_cited_keys(verified_answer)
+    # Inject reranker relevance scores into the References section
+    score_map = _build_score_map(results)
+    final_answer = _inject_scores(verified_answer, score_map)
 
-    # Collect best score per paper among cited papers
-    paper_best: dict[str, dict] = {}
-    for r in results:
-        meta = r.metadata
-        paper_authors = meta.get("paper_authors", "")
-        if paper_authors not in cited_keys:
-            continue
-        pid = meta.get("paper_id", "")
-        if pid not in paper_best or r.score > paper_best[pid]["relevance_score"]:
-            paper_best[pid] = {
-                "citation_key": paper_authors,
-                "title": meta.get("paper_title", ""),
-                "section": meta.get("section_path", ""),
-                "summary": r.text[:300],
-                "paper_id": pid,
-                "relevance_score": r.score,
-            }
-
-    references = list(paper_best.values())
-
-    return {"answer": verified_answer, "references": references}
+    return {"answer": final_answer, "references": []}

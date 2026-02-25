@@ -5,15 +5,25 @@ import anthropic
 import backend.config
 from backend.models import SearchResult
 
-VERIFY_PROMPT = """Review this answer for citation accuracy.
+VERIFY_PROMPT = """Review this answer for citation accuracy and reference consistency.
 
 Answer:
 {answer}
 
-Available evidence:
+Available evidence (citation key → paper title, with supporting text):
 {evidence}
 
-For each [Author et al., Year] citation in the answer, verify it is supported by the corresponding evidence. Remove any citations that are not supported by the evidence. Do not add new information. Output ONLY the corrected answer text with the same formatting, including the References section. Do not include any preamble, commentary, or meta-text about your review process."""
+Perform ALL of the following checks:
+
+1. INLINE CITATION CHECK: For each [Author et al., Year] citation in the answer body, verify it is supported by the corresponding evidence. Remove any inline citation that is NOT supported by evidence.
+
+2. REFERENCES-TO-BODY CHECK: Every entry in the References section must correspond to at least one inline citation in the body. Remove any reference that is not cited inline.
+
+3. BODY-TO-REFERENCES CHECK: Every inline [Author et al., Year] citation that remains after step 1 must have a matching entry in the References section. Add any missing reference entries using the paper titles from the evidence above.
+
+4. METADATA ACCURACY CHECK: Ensure reference titles and author names in the References section match the evidence metadata above. Correct any mismatches.
+
+Do not add new information or claims. Output ONLY the corrected answer text with the same formatting, including the corrected References section. Do not include any preamble, commentary, or meta-text about your review process."""
 
 
 def verify_citations(answer: str, results: list[SearchResult]) -> str:
@@ -24,7 +34,10 @@ def verify_citations(answer: str, results: list[SearchResult]) -> str:
     evidence_parts = []
     for r in results:
         citation_key = r.metadata.get("paper_authors", "Unknown")
-        evidence_parts.append(f"- {citation_key}: {r.text}")
+        title = r.metadata.get("paper_title", "Unknown")
+        evidence_parts.append(
+            f"- {citation_key} | Paper: {title}\n  {r.text}"
+        )
     evidence = "\n".join(evidence_parts)
 
     settings = backend.config.settings
