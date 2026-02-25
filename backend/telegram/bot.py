@@ -29,22 +29,25 @@ async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"Searching{scope_msg}...")
 
     from backend.retrieval.search import retrieve
-    from backend.retrieval.rcs import contextual_summarize
     from backend.retrieval.generator import generate_answer
+    from backend.retrieval.feedback import self_feedback_loop
     from backend.retrieval.verifier import verify_citations
 
-    results = retrieve(question, top_k=10, project=project)
+    results = retrieve(question, top_k=15, project=project)
     if not results:
         await update.message.reply_text("No relevant papers found.")
         return
 
-    summaries = contextual_summarize(question, results)
-    if not summaries:
-        await update.message.reply_text("Retrieved papers were not relevant to the question.")
+    try:
+        answer = generate_answer(question, results)
+        answer, results = self_feedback_loop(
+            question, answer, results, project=project,
+        )
+        verified = verify_citations(answer, results)
+    except Exception as e:
+        logger.error("LLM call failed during answer generation: %s", e)
+        await update.message.reply_text(f"LLM error: {e}")
         return
-
-    answer = generate_answer(question, summaries)
-    verified = verify_citations(answer, summaries)
 
     # Split long messages (Telegram limit: 4096 chars)
     if len(verified) <= 4096:
@@ -167,7 +170,17 @@ async def _unauthorized(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def create_bot() -> Application:
     settings = backend.config.settings
-    app = Application.builder().token(settings.telegram_bot_token).build()
+    from telegram.request import HTTPXRequest
+
+    request = HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)
+    get_updates_request = HTTPXRequest(connect_timeout=30.0, read_timeout=30.0)
+    app = (
+        Application.builder()
+        .token(settings.telegram_bot_token)
+        .request(request)
+        .get_updates_request(get_updates_request)
+        .build()
+    )
 
     allowed_ids = settings.telegram_allowed_user_ids
     if allowed_ids:

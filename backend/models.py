@@ -43,6 +43,7 @@ class ChunkMetadata:
     chunk_type: str  # "text" | "table" | "figure_caption"
     chunk_index: int
     projects: str  # JSON-encoded list for ChromaDB
+    paper_doi: str = ""  # DOI for unique identification
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -50,6 +51,11 @@ class ChunkMetadata:
 
 @dataclass
 class SearchResult:
+    """A retrieved chunk with metadata.
+
+    After reranking, ``score`` holds the cross-encoder reranker score (float).
+    Before reranking it holds the RRF fusion score from hybrid search.
+    """
     text: str
     metadata: dict
     score: float
@@ -57,7 +63,7 @@ class SearchResult:
 
 @dataclass
 class ContextualSummary:
-    """Output of the RCS step: a query-focused summary of a chunk."""
+    """Deprecated: previously used by the RCS stage, now removed from the pipeline."""
     citation_key: str
     section_path: str
     summary: str

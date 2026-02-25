@@ -1,20 +1,26 @@
 from pathlib import Path
+
+import anthropic
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
     anthropic_api_key: str = ""
+    anthropic_auth_token: str = ""
+    anthropic_base_url: str = ""
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: list[int] = []
-    llm_model: str = "claude-sonnet-4-6-20250620"
+    llm_model: str = "claude-sonnet-4-6"
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = Path("./data")
     crossref_email: str = ""
     rcs_relevance_threshold: int = 3
     rcs_max_chunks_per_paper: int = 3
+    max_feedback_rounds: int = 1
+    feedback_top_k: int = 5
 
-    model_config = {"env_file": ".env"}
+    model_config = {"env_file": ".env", "extra": "ignore"}
 
     @property
     def chroma_dir(self) -> Path:
@@ -31,6 +37,16 @@ class Settings(BaseSettings):
     @property
     def projects_path(self) -> Path:
         return self.data_dir / "projects.json"
+
+    def get_anthropic_client(self) -> anthropic.Anthropic:
+        kwargs: dict = {}
+        if self.anthropic_base_url:
+            kwargs["base_url"] = self.anthropic_base_url
+        if self.anthropic_auth_token:
+            kwargs["auth_token"] = self.anthropic_auth_token
+        elif self.anthropic_api_key:
+            kwargs["api_key"] = self.anthropic_api_key
+        return anthropic.Anthropic(**kwargs)
 
 
 settings = Settings()

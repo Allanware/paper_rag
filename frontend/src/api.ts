@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const api = axios.create({ baseURL: "http://localhost:8000" });
+const api = axios.create({ baseURL: "http://localhost:8001" });
 
 export interface Reference {
   citation_key: string;
@@ -32,7 +32,7 @@ export interface Project {
   created_date: string;
 }
 
-export const query = (question: string, project?: string, topK = 10) =>
+export const query = (question: string, project?: string, topK = 15) =>
   api.post<QueryResult>("/query", { question, project, top_k: topK }).then((r) => r.data);
 
 export const uploadPdf = (file: File, project?: string) => {

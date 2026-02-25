@@ -18,7 +18,7 @@ export default function CitationCard({ reference }: { reference: Reference }) {
           <p><strong>Paper:</strong> {reference.title}</p>
           <p><strong>Section:</strong> {reference.section}</p>
           <p><strong>Summary:</strong> {reference.summary}</p>
-          <p><strong>Relevance:</strong> {reference.relevance_score}/5</p>
+          <p><strong>Relevance:</strong> {reference.relevance_score.toFixed(2)}</p>
         </div>
       )}
     </div>

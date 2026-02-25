@@ -26,7 +26,10 @@ def retrieve(
     if reranker:
         texts = [c.text for c in candidates]
         reranked = reranker.rerank(query, texts, top_k=None)
-        candidates = [candidates[idx] for idx, _ in reranked]
+        candidates = [
+            SearchResult(text=candidates[idx].text, metadata=candidates[idx].metadata, score=score)
+            for idx, score in reranked
+        ]
 
     # Per-paper cap
     paper_counts: dict[str, int] = defaultdict(int)
