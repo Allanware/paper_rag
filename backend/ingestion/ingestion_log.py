@@ -24,17 +24,18 @@ class IngestionLog:
 
     def get_by_doi(self, doi: str) -> dict | None:
         """Return the ingestion record for a DOI, or None."""
-        return self._records.get(doi)
+        return self._records.get(doi.lower().strip())
 
     def record(self, entry: IngestionRecord) -> None:
         """Write or overwrite a record. Keyed by DOI if available, else by paper_id."""
-        key = entry.doi or entry.paper_id
+        key = entry.doi.lower().strip() if entry.doi else entry.paper_id
         self._records[key] = asdict(entry)
         self._save()
 
     def delete(self, key: str) -> bool:
-        if key in self._records:
-            del self._records[key]
+        normalized = key.lower().strip()
+        if normalized in self._records:
+            del self._records[normalized]
             self._save()
             return True
         return False

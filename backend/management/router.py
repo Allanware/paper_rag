@@ -85,7 +85,7 @@ def _build_paper_list(
     # Filter by successful ingestion
     all_records = log.all_records()
     ingested = {
-        r["doi"]: r for r in all_records
+        r["doi"].lower().strip(): r for r in all_records
         if r.get("doi") and r["status"] == "success" and r["doi"].lower().strip() in candidate_dois
     }
 
