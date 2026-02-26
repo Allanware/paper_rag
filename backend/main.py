@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,15 +17,38 @@ from backend.management.router import router as management_router
 logger = logging.getLogger(__name__)
 
 _bot_app = None
+_bot_lock_fd = None
 
 _BOT_INIT_RETRIES = 5
 _BOT_INIT_DELAY = 3  # seconds between retries
+
+_BOT_LOCK_PATH = Path(tempfile.gettempdir()) / "skalalab_bot.lock"
+
+
+def _try_acquire_bot_lock() -> bool:
+    """Try to exclusively lock the bot lock file. Non-blocking."""
+    import fcntl
+    global _bot_lock_fd
+    try:
+        _bot_lock_fd = open(_BOT_LOCK_PATH, "w")
+        fcntl.flock(_bot_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (OSError, IOError):
+        if _bot_lock_fd:
+            _bot_lock_fd.close()
+            _bot_lock_fd = None
+        return False
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global _bot_app
-    if backend.config.settings.telegram_bot_token:
+    # With multiple workers, only start the bot in the first worker to avoid
+    # Telegram getUpdates conflicts.  Uses a file lock so only one process wins.
+    _is_bot_worker = False
+    if backend.config.settings.telegram_bot_token and _try_acquire_bot_lock():
+        _is_bot_worker = True
+    if _is_bot_worker:
         from backend.telegram.bot import create_bot
         _bot_app = create_bot()
         for attempt in range(1, _BOT_INIT_RETRIES + 1):
@@ -43,10 +67,12 @@ async def lifespan(app: FastAPI):
         await _bot_app.start()
         await _bot_app.updater.start_polling()
     yield
-    if _bot_app:
+    if _bot_app and _is_bot_worker:
         await _bot_app.updater.stop()
         await _bot_app.stop()
         await _bot_app.shutdown()
+    if _bot_lock_fd:
+        _bot_lock_fd.close()
 
 
 app = FastAPI(title="Skalalab Vault", lifespan=lifespan)

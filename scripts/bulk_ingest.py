@@ -41,7 +41,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
-PROJECT_NAME = "skala-lab"
 
 
 # ---------------------------------------------------------------------------
@@ -85,18 +84,6 @@ def find_pdf(paper: dict, raw_dir: Path) -> Path | None:
             return pmc_path
 
     return None
-
-
-async def ensure_project(project_name: str) -> None:
-    """Ensure the project exists in the vault."""
-    from backend.ingestion.dependencies import get_project_manager
-
-    pm = get_project_manager()
-    try:
-        pm.create(project_name)
-        logger.info("Created project: %s", project_name)
-    except ValueError:
-        logger.info("Project already exists: %s", project_name)
 
 
 def load_core_papers() -> list[dict]:
@@ -320,8 +307,6 @@ async def phase_ingest(
 
         dependencies.reset()
 
-    await ensure_project(PROJECT_NAME)
-
     results: dict[str, list] = {"ingested": [], "failed": [], "no_pdf": []}
 
     papers_to_process = papers
@@ -357,8 +342,11 @@ async def phase_ingest(
             continue
 
         try:
+            # All papers in core_papers.json are core papers — ingest
+            # without a project so they get projects="[]" in ChromaDB,
+            # matching the core_only scope filter.
             result = await _ingest_pdf(
-                pdf_path, project=PROJECT_NAME, doi=doi, force=fresh,
+                pdf_path, project=None, doi=doi, force=fresh,
             )
             if result and result.get("chunks", 0) > 0:
                 logger.info("  OK: %d chunks", result["chunks"])
