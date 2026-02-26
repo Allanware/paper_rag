@@ -10,9 +10,14 @@ cp .env.example .env                 # fill in API keys
 uv run uvicorn backend.main:app --reload --port 8001
 ```
 
-Frontend (optional):
+Frontend (dev):
 ```bash
 cd frontend && npm install && npm run dev
+```
+
+Frontend (production build, served by backend at port 8001):
+```bash
+cd frontend && npm run build
 ```
 
 ## Running tests
