@@ -158,6 +158,13 @@ async def _add_paper(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     result = await _ingest_pdf(pdf_path, project=project, doi=doi)
+
+    from backend.ingestion.router import _append_to_catalog
+    from backend.ingestion.dependencies import get_catalog
+    _append_to_catalog(get_catalog(), result)
+    if result.get("doi") and result.get("chunks", 0) > 0 and not result.get("duplicate"):
+        get_project_manager().add_paper(project, result["doi"])
+
     chunks = result.get("chunks", 0)
     title = result.get("title", "Unknown")
     await update.message.reply_text(f"Added '{title}' to project '{project}' ({chunks} chunks).")

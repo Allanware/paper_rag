@@ -30,16 +30,16 @@ def _build_paper_list(
     catalog_papers = catalog.list_all()
 
     if project:
-        project_dois = set(pm.get_paper_dois(project))
-        candidate_dois = {p["doi"] for p in catalog_papers if p.get("doi")}
+        project_dois = {d.lower().strip() for d in pm.get_paper_dois(project)}
+        candidate_dois = {p["doi"].lower().strip() for p in catalog_papers if p.get("doi")}
         candidate_dois |= project_dois
     else:
-        candidate_dois = {p["doi"] for p in catalog_papers if p.get("doi")}
+        candidate_dois = {p["doi"].lower().strip() for p in catalog_papers if p.get("doi")}
 
     all_records = log.all_records()
     ingested = {
         r["doi"]: r for r in all_records
-        if r.get("doi") and r["status"] == "success" and r["doi"] in candidate_dois
+        if r.get("doi") and r["status"] == "success" and r["doi"].lower().strip() in candidate_dois
     }
 
     catalog_by_doi = {}

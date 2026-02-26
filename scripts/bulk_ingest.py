@@ -89,10 +89,9 @@ def find_pdf(paper: dict, raw_dir: Path) -> Path | None:
 
 async def ensure_project(project_name: str) -> None:
     """Ensure the project exists in the vault."""
-    from backend.management.projects import ProjectManager
-    import backend.config
+    from backend.ingestion.dependencies import get_project_manager
 
-    pm = ProjectManager(backend.config.settings.projects_path)
+    pm = get_project_manager()
     try:
         pm.create(project_name)
         logger.info("Created project: %s", project_name)
