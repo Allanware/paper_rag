@@ -23,9 +23,19 @@ async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Any text message = query the vault, scoped to current project if set."""
     question = update.message.text
     user_id = update.effective_user.id
-    project = _user_scopes.get(user_id)
+    scope = _user_scopes.get(user_id)
 
-    scope_msg = f" (project: {project})" if project else ""
+    # Map scope to query params (matches frontend behavior):
+    # None/"all" → no filter (search everything)
+    # "core" → core_only (only core papers)
+    # project → project filter (core + project papers)
+    core_only = scope == "core"
+    project = scope if scope and scope != "core" else None
+
+    scope_msg = (
+        f" (project: {scope})" if project else
+        " (Core Library)" if core_only else ""
+    )
     await update.message.reply_text(f"Searching{scope_msg}...")
 
     from backend.retrieval.search import retrieve
@@ -33,7 +43,7 @@ async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from backend.retrieval.feedback import self_feedback_loop
     from backend.retrieval.verifier import verify_citations
 
-    results = retrieve(question, top_k=15, project=project)
+    results = retrieve(question, top_k=15, project=project, core_only=core_only)
     if not results:
         await update.message.reply_text("No relevant papers found.")
         return
@@ -41,7 +51,7 @@ async def _handle_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         answer = generate_answer(question, results)
         answer, results = self_feedback_loop(
-            question, answer, results, project=project,
+            question, answer, results, project=project, core_only=core_only,
         )
         verified = verify_citations(answer, results)
     except Exception as e:
@@ -64,23 +74,28 @@ async def _scope(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not args:
         current = _user_scopes.get(user_id)
-        if current:
-            await update.message.reply_text(f"Current project: {current}\nUse /p all to clear.")
+        if current == "core":
+            await update.message.reply_text("Scope: Core Library\nUse /p all to query everything, or /p <name> for a project.")
+        elif current:
+            await update.message.reply_text(f"Scope: project '{current}'\nUse /p all or /p core to change.")
         else:
-            await update.message.reply_text("No project set. Querying all papers.\nUse /p <name> to set one.")
+            await update.message.reply_text("Scope: All Papers\nUse /p core or /p <name> to narrow scope.")
         return
 
     name = args[0]
     if name == "all":
         _user_scopes.pop(user_id, None)
-        await update.message.reply_text("Project cleared. Querying all papers.")
+        await update.message.reply_text("Scope: All Papers. Queries search everything, /add targets Core Library.")
+    elif name == "core":
+        _user_scopes[user_id] = "core"
+        await update.message.reply_text("Scope: Core Library. Queries search core papers only, /add targets Core Library.")
     else:
         pm = get_project_manager()
         if pm.get(name) is None:
             await update.message.reply_text(f"Project '{name}' not found. Use /list to see projects.")
             return
         _user_scopes[user_id] = name
-        await update.message.reply_text(f"Project set to '{name}'. Queries and /add will target this project.")
+        await update.message.reply_text(f"Scope: project '{name}'. Queries and /add will target this project.")
 
 
 async def _create_project(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -168,10 +183,12 @@ async def _help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Skalalab Vault Bot\n\n"
         "Just type a question to query the paper library.\n\n"
+        "Scopes:\n"
+        "/p - show current scope\n"
+        "/p all - All Papers (query everything, /add targets core)\n"
+        "/p core - Core Library (query core only, /add targets core)\n"
+        "/p <name> - project scope (query & /add target project)\n\n"
         "Commands:\n"
-        "/p - show current project scope\n"
-        "/p <name> - set scope (queries target this project)\n"
-        "/p all - clear scope (query all papers)\n"
         "/add <doi> [core|project] - add paper by DOI\n"
         "/create <name> [description] - create a project\n"
         "/list - list all projects\n"

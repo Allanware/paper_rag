@@ -73,11 +73,14 @@ class DocumentStore:
 
     def search(
         self, query: str, top_k: int = 5, project: str | None = None,
+        core_only: bool = False,
     ) -> list[SearchResult]:
         candidates_k = top_k * 3
 
         where_filter = None
-        if project:
+        if core_only:
+            where_filter = {"projects": {"$eq": "[]"}}
+        elif project:
             where_filter = {"projects": {"$contains": project}}
 
         embedding = self._embed([query])
@@ -106,7 +109,10 @@ class DocumentStore:
 
         if self._bm25 is not None:
             bm25_ranked = self._bm25.search(query, top_k=candidates_k)
-            if project:
+            if core_only:
+                core_ids = {r[0] for r in vec_ranked}
+                bm25_ranked = [(id_, s) for id_, s in bm25_ranked if id_ in core_ids or self._chunk_is_core(id_)]
+            elif project:
                 project_ids = {r[0] for r in vec_ranked}
                 bm25_ranked = [(id_, s) for id_, s in bm25_ranked if id_ in project_ids or self._chunk_in_project(id_, project)]
             fused = _reciprocal_rank_fusion([vec_ranked, bm25_ranked])
@@ -123,10 +129,21 @@ class DocumentStore:
         for doc_id, rrf_score in fused[:top_k]:
             if doc_id in vec_lookup:
                 text, meta = vec_lookup[doc_id]
+                if core_only and meta.get("projects", "[]") != "[]":
+                    continue
                 if project and project not in meta.get("projects", ""):
                     continue
                 out.append(SearchResult(text=text, metadata=meta, score=rrf_score))
         return out
+
+    def _chunk_is_core(self, chunk_id: str) -> bool:
+        try:
+            result = self._collection.get(ids=[chunk_id], include=["metadatas"])
+            if result["metadatas"]:
+                return result["metadatas"][0].get("projects", "[]") == "[]"
+        except Exception:
+            pass
+        return False
 
     def _chunk_in_project(self, chunk_id: str, project: str) -> bool:
         try:

@@ -31,8 +31,15 @@ export default function QueryPage() {
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
 
-  // Map scope to project param for query API
-  const queryProject = scope !== "all" && scope !== "core" ? scope : undefined;
+  // Map scope to query API params:
+  // "all" → no filter (search everything)
+  // "core" → core_only (only core papers)
+  // project → project filter (core + project papers)
+  const queryOpts = scope === "core"
+    ? { core_only: true }
+    : scope !== "all"
+      ? { project: scope }
+      : undefined;
 
   useEffect(() => {
     setRecentQueries(loadRecentQueries());
@@ -45,7 +52,7 @@ export default function QueryPage() {
     setLoading(true);
     setError("");
     try {
-      const res = await query(question, queryProject);
+      const res = await query(question, queryOpts);
       setResult(res);
       saveRecentQuery(question.trim());
       setRecentQueries(loadRecentQueries());
@@ -63,50 +70,25 @@ export default function QueryPage() {
 
   return (
     <div>
-      <h1>Ask the Vault</h1>
+      <h1 className="page-title">Ask the Vault</h1>
       <ScopeSelector />
       <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: "0.5rem", position: "relative" }}>
+        <div className="search-wrapper">
           <input
             type="text"
+            className="search-input"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onFocus={() => setShowRecent(true)}
             onBlur={() => setTimeout(() => setShowRecent(false), 150)}
             placeholder="What is the fluorescence lifetime of free NADH?"
-            style={{ width: "100%", padding: "0.5rem", fontSize: "1rem" }}
           />
           {showRecent && recentQueries.length > 0 && (
-            <ul
-              style={{
-                position: "absolute",
-                top: "100%",
-                left: 0,
-                right: 0,
-                margin: 0,
-                padding: 0,
-                listStyle: "none",
-                background: "#fff",
-                border: "1px solid #ccc",
-                borderTop: "none",
-                borderRadius: "0 0 4px 4px",
-                zIndex: 10,
-                boxShadow: "0 2px 6px rgba(0,0,0,0.1)",
-              }}
-            >
+            <ul className="recent-queries">
               {recentQueries.map((q, i) => (
                 <li
                   key={i}
                   onMouseDown={() => handleSelectRecent(q)}
-                  style={{
-                    padding: "0.5rem 0.75rem",
-                    cursor: "pointer",
-                    borderBottom: i < recentQueries.length - 1 ? "1px solid #eee" : "none",
-                    fontSize: "0.9rem",
-                    color: "#333",
-                  }}
-                  onMouseEnter={(e) => (e.currentTarget.style.background = "#f5f5f5")}
-                  onMouseLeave={(e) => (e.currentTarget.style.background = "#fff")}
                 >
                   {q}
                 </li>
@@ -114,17 +96,17 @@ export default function QueryPage() {
             </ul>
           )}
         </div>
-        <div style={{ marginBottom: "1rem" }}>
-          <button type="submit" disabled={loading} style={{ padding: "0.5rem 1rem" }}>
+        <div className="search-actions">
+          <button type="submit" disabled={loading} className="btn btn-primary">
             {loading ? "Searching..." : "Search"}
           </button>
         </div>
       </form>
 
-      {error && <p style={{ color: "red" }}>{error}</p>}
+      {error && <p className="error-message">{error}</p>}
 
       {result && (
-        <div style={{ lineHeight: 1.6 }}>
+        <div className="answer-block">
           <Markdown>{result.answer}</Markdown>
         </div>
       )}

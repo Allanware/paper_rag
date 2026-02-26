@@ -59,6 +59,7 @@ def self_feedback_loop(
     max_rounds: int | None = None,
     feedback_top_k: int | None = None,
     project: str | None = None,
+    core_only: bool = False,
 ) -> tuple[str, list[SearchResult]]:
     """Run self-feedback re-query loop to fill gaps in the answer.
 
@@ -98,7 +99,7 @@ def self_feedback_loop(
 
         # Re-retrieve for each gap query and merge
         for gap_query in gap_queries:
-            new_results = retrieve(gap_query, top_k=feedback_top_k, project=project)
+            new_results = retrieve(gap_query, top_k=feedback_top_k, project=project, core_only=core_only)
             results = _deduplicate_results(results, new_results)
 
         # Regenerate answer with expanded evidence

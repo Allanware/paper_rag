@@ -114,4 +114,4 @@ def test_feedback_loop_retrieves_and_regenerates():
 
     assert answer == "Improved answer with phasor info."
     assert len(out_results) == 2
-    mock_retrieve.assert_called_once_with("What is phasor analysis?", top_k=5, project=None)
+    mock_retrieve.assert_called_once_with("What is phasor analysis?", top_k=5, project=None, core_only=False)

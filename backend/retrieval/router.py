@@ -15,6 +15,7 @@ router = APIRouter(tags=["query"])
 class QueryRequest(BaseModel):
     question: str
     project: str | None = None
+    core_only: bool = False
     top_k: int = 15
 
 
@@ -66,7 +67,7 @@ def _inject_scores(answer: str, score_map: dict[str, float]) -> str:
 @router.post("/query")
 async def query(req: QueryRequest):
     # Stage 1-2: Hybrid retrieval + reranking
-    results = retrieve(req.question, top_k=req.top_k, project=req.project)
+    results = retrieve(req.question, top_k=req.top_k, project=req.project, core_only=req.core_only)
 
     if not results:
         return {"answer": "No relevant papers found.", "references": []}
@@ -76,7 +77,7 @@ async def query(req: QueryRequest):
 
     # Stage 4: Self-feedback re-retrieval loop
     answer, results = self_feedback_loop(
-        req.question, answer, results, project=req.project,
+        req.question, answer, results, project=req.project, core_only=req.core_only,
     )
 
     # Stage 5: Citation verification
