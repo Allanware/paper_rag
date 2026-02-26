@@ -207,6 +207,15 @@ async def upload_pdf(
     dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
     _route_paper(result, project=project, core=core)
+
+    # Rename PDF to DOI-based filename for consistency
+    doi = result.get("doi")
+    if doi and dest.exists():
+        doi_filename = doi.replace("/", "_") + ".pdf"
+        doi_dest = dest.parent / doi_filename
+        if not doi_dest.exists():
+            dest.rename(doi_dest)
+
     return result
 
 

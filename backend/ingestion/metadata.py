@@ -36,7 +36,9 @@ async def resolve_doi(doi: str) -> dict:
         resp.raise_for_status()
         data = resp.json()["message"]
 
-    title = data.get("title", ["Untitled"])[0]
+    raw_title = data.get("title", ["Untitled"])[0]
+    # Crossref titles may contain HTML tags with excess whitespace; normalize
+    title = re.sub(r"\s+", " ", raw_title).strip()
 
     authors = []
     for a in data.get("author", []):
