@@ -2,9 +2,12 @@ import logging
 
 import backend.config
 from backend.ingestion.bm25_index import BM25Index
+from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.embedder import Embedder
+from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.reranker import Reranker
 from backend.ingestion.store import DocumentStore
+from backend.management.projects import ProjectManager
 
 logger = logging.getLogger(__name__)
 
@@ -13,6 +16,9 @@ _store: DocumentStore | None = None
 _bm25_index: BM25Index | None = None
 _reranker: Reranker | None = None
 _reranker_failed: bool = False
+_ingestion_log: IngestionLog | None = None
+_catalog: PaperCatalog | None = None
+_project_manager: ProjectManager | None = None
 
 
 def get_embedder() -> Embedder:
@@ -58,10 +64,34 @@ def get_reranker() -> Reranker | None:
     return _reranker
 
 
+def get_ingestion_log() -> IngestionLog:
+    global _ingestion_log
+    if _ingestion_log is None:
+        _ingestion_log = IngestionLog(backend.config.settings.ingestion_log_path)
+    return _ingestion_log
+
+
+def get_catalog() -> PaperCatalog:
+    global _catalog
+    if _catalog is None:
+        _catalog = PaperCatalog(backend.config.settings.core_papers_path)
+    return _catalog
+
+
+def get_project_manager() -> ProjectManager:
+    global _project_manager
+    if _project_manager is None:
+        _project_manager = ProjectManager(backend.config.settings.projects_dir)
+    return _project_manager
+
+
 def reset():
-    global _embedder, _store, _bm25_index, _reranker, _reranker_failed
+    global _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
     _embedder = None
     _store = None
     _bm25_index = None
     _reranker = None
     _reranker_failed = False
+    _ingestion_log = None
+    _catalog = None
+    _project_manager = None
