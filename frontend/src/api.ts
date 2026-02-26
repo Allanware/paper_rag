@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const api = axios.create({ baseURL: "http://localhost:8001" });
+const api = axios.create({ baseURL: "/" });
 
 export interface Reference {
   citation_key: string;
@@ -21,9 +21,11 @@ export interface PaperInfo {
   paper_title: string;
   paper_authors: string;
   paper_year: number;
-  projects: string;
+  paper_doi: string;
+  paper_journal: string;
   chunk_count: number;
   created_at: string;
+  source: string;
 }
 
 export interface Project {
