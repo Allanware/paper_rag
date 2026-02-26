@@ -26,6 +26,7 @@ export interface PaperInfo {
   chunk_count: number;
   created_at: string;
   source: string;
+  group: string;
 }
 
 export interface Project {

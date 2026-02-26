@@ -6,6 +6,71 @@ import { listPapers, deletePaper, type PaperInfo } from "../api";
 type SortKey = "paper_title" | "paper_year";
 type SortDir = "asc" | "desc";
 
+function sortPapers(papers: PaperInfo[], key: SortKey, dir: SortDir) {
+  const copy = [...papers];
+  copy.sort((a, b) => {
+    const cmp = key === "paper_year"
+      ? a.paper_year - b.paper_year
+      : a.paper_title.localeCompare(b.paper_title);
+    return dir === "asc" ? cmp : -cmp;
+  });
+  return copy;
+}
+
+function PaperTable({
+  papers,
+  sortKey,
+  sortDir,
+  toggleSort,
+  onDelete,
+}: {
+  papers: PaperInfo[];
+  sortKey: SortKey;
+  sortDir: SortDir;
+  toggleSort: (key: SortKey) => void;
+  onDelete: (id: string) => void;
+}) {
+  const arrow = (key: SortKey) =>
+    sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
+
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <thead>
+        <tr style={{ borderBottom: "2px solid #ddd", textAlign: "left" }}>
+          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_title")}>
+            Title{arrow("paper_title")}
+          </th>
+          <th style={{ padding: "0.5rem" }}>Authors</th>
+          <th style={{ padding: "0.5rem" }}>Journal</th>
+          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_year")}>
+            Year{arrow("paper_year")}
+          </th>
+          <th style={{ padding: "0.5rem" }}>Chunks</th>
+          <th style={{ padding: "0.5rem" }}></th>
+        </tr>
+      </thead>
+      <tbody>
+        {papers.map((p) => (
+          <tr key={p.paper_id} style={{ borderBottom: "1px solid #eee" }}>
+            <td style={{ padding: "0.5rem" }}>
+              <Markdown rehypePlugins={[rehypeRaw]} components={{ p: ({ children }) => <>{children}</> }}>
+                {p.paper_title}
+              </Markdown>
+            </td>
+            <td style={{ padding: "0.5rem" }}>{p.paper_authors}</td>
+            <td style={{ padding: "0.5rem", fontSize: "0.9em", color: "#555" }}>{p.paper_journal}</td>
+            <td style={{ padding: "0.5rem" }}>{p.paper_year}</td>
+            <td style={{ padding: "0.5rem" }}>{p.chunk_count}</td>
+            <td style={{ padding: "0.5rem" }}>
+              <button onClick={() => onDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export default function PaperList({ scope }: { scope: string }) {
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
@@ -30,65 +95,83 @@ export default function PaperList({ scope }: { scope: string }) {
     }
   };
 
-  const sorted = useMemo(() => {
-    const copy = [...papers];
-    copy.sort((a, b) => {
-      let cmp: number;
-      if (sortKey === "paper_year") {
-        cmp = a.paper_year - b.paper_year;
-      } else {
-        cmp = a.paper_title.localeCompare(b.paper_title);
-      }
-      return sortDir === "asc" ? cmp : -cmp;
-    });
-    return copy;
-  }, [papers, sortKey, sortDir]);
-
   const handleDelete = async (paperId: string) => {
     if (!confirm("Delete this paper and all its chunks?")) return;
     await deletePaper(paperId);
     load();
   };
 
-  const arrow = (key: SortKey) =>
-    sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
+  // Group papers by their group field, ordered by section priority
+  const sections = useMemo(() => {
+    const groups = new Map<string, PaperInfo[]>();
+    for (const p of papers) {
+      const g = p.group || "Core Library";
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g)!.push(p);
+    }
+
+    // Determine section order based on scope
+    const ordered: { name: string; papers: PaperInfo[] }[] = [];
+
+    if (scope !== "all" && scope !== "core") {
+      // Project view: project papers first, then Core Library
+      const projectPapers = groups.get(scope);
+      if (projectPapers) {
+        ordered.push({ name: scope, papers: sortPapers(projectPapers, sortKey, sortDir) });
+        groups.delete(scope);
+      }
+    }
+
+    // Core Library next (or first for "all"/"core" views)
+    const corePapers = groups.get("Core Library");
+    if (corePapers) {
+      ordered.push({ name: "Core Library", papers: sortPapers(corePapers, sortKey, sortDir) });
+      groups.delete("Core Library");
+    }
+
+    // Remaining project groups (for "all" view)
+    for (const [name, groupPapers] of groups) {
+      ordered.push({ name, papers: sortPapers(groupPapers, sortKey, sortDir) });
+    }
+
+    return ordered;
+  }, [papers, sortKey, sortDir, scope]);
 
   if (papers.length === 0) return <p>No papers found.</p>;
 
+  // Single section: no headers needed
+  if (sections.length === 1) {
+    return (
+      <PaperTable
+        papers={sections[0].papers}
+        sortKey={sortKey}
+        sortDir={sortDir}
+        toggleSort={toggleSort}
+        onDelete={handleDelete}
+      />
+    );
+  }
+
+  // Multiple sections: render with headers
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse" }}>
-      <thead>
-        <tr style={{ borderBottom: "2px solid #ddd", textAlign: "left" }}>
-          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_title")}>
-            Title{arrow("paper_title")}
-          </th>
-          <th style={{ padding: "0.5rem" }}>Authors</th>
-          <th style={{ padding: "0.5rem" }}>Journal</th>
-          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_year")}>
-            Year{arrow("paper_year")}
-          </th>
-          <th style={{ padding: "0.5rem" }}>Chunks</th>
-          <th style={{ padding: "0.5rem" }}></th>
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map((p) => (
-          <tr key={p.paper_id} style={{ borderBottom: "1px solid #eee" }}>
-            <td style={{ padding: "0.5rem" }}>
-              <Markdown rehypePlugins={[rehypeRaw]} components={{ p: ({ children }) => <>{children}</> }}>
-                {p.paper_title}
-              </Markdown>
-            </td>
-            <td style={{ padding: "0.5rem" }}>{p.paper_authors}</td>
-            <td style={{ padding: "0.5rem", fontSize: "0.9em", color: "#555" }}>{p.paper_journal}</td>
-            <td style={{ padding: "0.5rem" }}>{p.paper_year}</td>
-            <td style={{ padding: "0.5rem" }}>{p.chunk_count}</td>
-            <td style={{ padding: "0.5rem" }}>
-              <button onClick={() => handleDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div>
+      {sections.map((section) => (
+        <div key={section.name} style={{ marginBottom: "2rem" }}>
+          <h3 style={{ borderBottom: "1px solid #ccc", paddingBottom: "0.3rem", marginBottom: "0.5rem" }}>
+            {section.name}
+            <span style={{ fontSize: "0.8rem", fontWeight: "normal", color: "#888", marginLeft: "0.5rem" }}>
+              ({section.papers.length})
+            </span>
+          </h3>
+          <PaperTable
+            papers={section.papers}
+            sortKey={sortKey}
+            sortDir={sortDir}
+            toggleSort={toggleSort}
+            onDelete={handleDelete}
+          />
+        </div>
+      ))}
+    </div>
   );
 }

@@ -48,33 +48,39 @@ def _build_paper_list(
 
     # Build metadata lookup starting with catalog
     metadata_by_doi: dict[str, dict] = {}
+    core_dois: set[str] = set()
     for p in catalog_papers:
         doi = (p.get("doi") or "").lower().strip()
         if doi:
             metadata_by_doi[doi] = p
+            core_dois.add(doi)
+
+    # Track which group each paper belongs to (doi -> group name)
+    paper_group: dict[str, str] = {doi: "Core Library" for doi in core_dois}
 
     if scope == "core":
-        # Only core catalog papers
-        candidate_dois = set(metadata_by_doi.keys())
+        candidate_dois = set(core_dois)
     elif project:
-        # Core + specific project papers
-        candidate_dois = set(metadata_by_doi.keys())
+        candidate_dois = set(core_dois)
         for p in pm.get_papers(project):
             doi = (p.get("doi") or "").lower().strip()
             if doi:
                 candidate_dois.add(doi)
-                if doi not in metadata_by_doi:
-                    metadata_by_doi[doi] = p
+                if doi not in core_dois:
+                    paper_group[doi] = project
+                    if doi not in metadata_by_doi:
+                        metadata_by_doi[doi] = p
     else:
-        # All: core + all project papers
-        candidate_dois = set(metadata_by_doi.keys())
+        candidate_dois = set(core_dois)
         for proj in pm.list_all():
             for p in pm.get_papers(proj["name"]):
                 doi = (p.get("doi") or "").lower().strip()
                 if doi:
                     candidate_dois.add(doi)
-                    if doi not in metadata_by_doi:
-                        metadata_by_doi[doi] = p
+                    if doi not in core_dois:
+                        paper_group[doi] = proj["name"]
+                        if doi not in metadata_by_doi:
+                            metadata_by_doi[doi] = p
 
     # Filter by successful ingestion
     all_records = log.all_records()
@@ -97,6 +103,7 @@ def _build_paper_list(
             "chunk_count": record.get("chunk_count", 0),
             "created_at": record.get("timestamp", ""),
             "source": entry.get("source", "unknown"),
+            "group": paper_group.get(doi.lower().strip(), "Core Library"),
         })
 
     return result

@@ -120,7 +120,7 @@ def test_paper_has_expected_fields(tmp_path):
         papers = _build_paper_list(project=None)
     paper = papers[0]
     for field in ["paper_id", "paper_title", "paper_authors", "paper_year",
-                  "paper_doi", "paper_journal", "chunk_count", "created_at", "source"]:
+                  "paper_doi", "paper_journal", "chunk_count", "created_at", "source", "group"]:
         assert field in paper, f"Missing field: {field}"
 
 
@@ -136,3 +136,17 @@ def test_project_paper_metadata_from_project_not_catalog(tmp_path):
     assert proj_paper["paper_title"] == "Project Paper"
     assert proj_paper["paper_journal"] == "J3"
     assert proj_paper["source"] == "manual"
+
+
+def test_group_field_assignment(tmp_path):
+    """Core papers get group 'Core Library', project papers get project name."""
+    from backend.management.router import _build_paper_list
+    catalog, log, pm = _setup(tmp_path)
+    with patch("backend.management.router.get_catalog", return_value=catalog), \
+         patch("backend.management.router.get_ingestion_log", return_value=log), \
+         patch("backend.management.router.get_project_manager", return_value=pm):
+        papers = _build_paper_list(project="proj1")
+    core = next(p for p in papers if p["paper_doi"] == "10.1/core")
+    proj = next(p for p in papers if p["paper_doi"] == "10.1/proj-paper")
+    assert core["group"] == "Core Library"
+    assert proj["group"] == "proj1"
