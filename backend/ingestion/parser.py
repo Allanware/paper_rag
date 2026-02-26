@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -34,6 +36,7 @@ class ParsedDocument:
     sections: list[dict] = field(default_factory=list)
     # Each section: {"text": str, "section_path": str, "chunk_type": "text"|"table"|"figure_caption"}
     metadata: dict = field(default_factory=dict)
+    error: str | None = None
 
 
 def _build_section_path(headings: list[str]) -> str:
@@ -41,8 +44,12 @@ def _build_section_path(headings: list[str]) -> str:
     return " > ".join(headings) if headings else "Body"
 
 
-def parse_pdf(pdf_path: Path) -> ParsedDocument:
+def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
     """Parse a PDF using Docling, extracting structured sections, tables, and figures."""
+    if timeout is None:
+        import backend.config
+        timeout = backend.config.settings.parse_timeout
+
     pipeline_options = PdfPipelineOptions()
     pipeline_options.do_table_structure = True
     pipeline_options.table_structure_options = TableStructureOptions(
@@ -56,7 +63,23 @@ def parse_pdf(pdf_path: Path) -> ParsedDocument:
         }
     )
 
-    result = converter.convert(str(pdf_path), raises_on_error=False)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(converter.convert, str(pdf_path), raises_on_error=False)
+            result = future.result(timeout=timeout)
+    except FuturesTimeoutError:
+        logger.error("PDF parsing timed out after %ds: %s", timeout, pdf_path.name)
+        return ParsedDocument(title="Untitled", error=f"Parsing timed out after {timeout}s")
+    except MemoryError:
+        logger.error("PDF parsing ran out of memory: %s", pdf_path.name)
+        return ParsedDocument(title="Untitled", error="Out of memory during parsing")
+    except Exception as e:
+        logger.error("PDF parsing failed for %s: %s", pdf_path.name, e)
+        return ParsedDocument(title="Untitled", error=str(e))
+    finally:
+        del converter
+        gc.collect()
+
     doc = result.document
 
     # Extract title: Docling uses 'name' on DoclingDocument
@@ -137,6 +160,10 @@ def parse_pdf(pdf_path: Path) -> ParsedDocument:
     # DOI extraction heuristic
     doi_match = re.search(r"10\.\d{4,}/[^\s]+", md_text)
     if doi_match:
-        metadata["doi"] = doi_match.group(0).rstrip(".,;)")
+        doi = doi_match.group(0).rstrip(".,;:)]\">}'")
+        # Strip concatenated words from PDF line-break artifacts (e.g. ".-The")
+        doi = re.sub(r"(?<=[^A-Za-z])[.\-][A-Z][a-zA-Z]*$", "", doi)
+        doi = doi.rstrip(".-")
+        metadata["doi"] = doi
 
     return ParsedDocument(title=title or "Untitled", sections=sections, metadata=metadata)

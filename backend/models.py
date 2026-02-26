@@ -44,6 +44,7 @@ class ChunkMetadata:
     chunk_index: int
     projects: str  # JSON-encoded list for ChromaDB
     paper_doi: str = ""  # DOI for unique identification
+    paper_journal: str = ""  # journal name
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -76,3 +77,18 @@ class ContextualSummary:
 class QueryResponse:
     answer: str
     references: list[dict]
+
+
+@dataclass
+class IngestionRecord:
+    doi: str
+    paper_id: str
+    status: str  # "success" | "failed" | "partial"
+    chunk_count: int
+    title: str
+    filename: str
+    timestamp: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    warnings: list[str] = field(default_factory=list)
+    error: str | None = None

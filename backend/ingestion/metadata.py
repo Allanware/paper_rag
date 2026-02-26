@@ -16,7 +16,11 @@ def extract_doi(text: str) -> str | None:
     """Extract a DOI from a URL or raw string."""
     match = re.search(r"(10\.\d{4,}/[^\s]+)", text)
     if match:
-        return match.group(1).rstrip(".,;)")
+        doi = match.group(1).rstrip(".,;:)]\">}'")
+        # Strip concatenated words from PDF line-break artifacts (e.g. ".-The")
+        doi = re.sub(r"(?<=[^A-Za-z])[.\-][A-Z][a-zA-Z]*$", "", doi)
+        doi = doi.rstrip(".-")
+        return doi
     return None
 
 

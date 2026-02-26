@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -11,6 +12,8 @@ from backend.models import ChunkMetadata, SearchResult
 
 if TYPE_CHECKING:
     from backend.ingestion.bm25_index import BM25Index
+
+logger = logging.getLogger(__name__)
 
 
 def _reciprocal_rank_fusion(
@@ -54,7 +57,18 @@ class DocumentStore:
             metadatas=[asdict(m) for m in metadatas],
         )
         if self._bm25 is not None:
-            self._bm25.add(ids, texts)
+            try:
+                self._bm25.add(ids, texts)
+            except Exception as e:
+                logger.error("BM25 add failed, rolling back ChromaDB upsert for %d chunks: %s", len(ids), e)
+                try:
+                    self._collection.delete(ids=ids)
+                except Exception as rollback_err:
+                    logger.critical(
+                        "BM25 and ChromaDB rollback both failed. Indexes are diverged. "
+                        "Run rebuild_bm25_index() to resync. Error: %s", rollback_err,
+                    )
+                raise
         return ids
 
     def search(
@@ -123,6 +137,29 @@ class DocumentStore:
             pass
         return False
 
+    def find_paper_by_doi(self, doi: str) -> dict | None:
+        """Find a paper by DOI via ChromaDB metadata query."""
+        if not doi:
+            return None
+        try:
+            results = self._collection.get(
+                where={"paper_doi": doi},
+                include=["metadatas"],
+            )
+            if results["ids"]:
+                meta = results["metadatas"][0]
+                return {
+                    "paper_id": meta["paper_id"],
+                    "paper_title": meta["paper_title"],
+                    "paper_authors": meta["paper_authors"],
+                    "paper_year": meta["paper_year"],
+                    "paper_doi": meta.get("paper_doi", ""),
+                    "chunk_count": len(results["ids"]),
+                }
+        except Exception as e:
+            logger.warning("find_paper_by_doi query failed for %s: %s", doi, e)
+        return None
+
     def list_papers(self) -> list[dict]:
         all_meta = self._collection.get(include=["metadatas"])["metadatas"]
         paper_map: dict[str, dict] = {}
@@ -135,6 +172,7 @@ class DocumentStore:
                     "paper_authors": m["paper_authors"],
                     "paper_year": m["paper_year"],
                     "paper_doi": m.get("paper_doi", ""),
+                    "paper_journal": m.get("paper_journal", ""),
                     "projects": m.get("projects", "[]"),
                     "chunk_count": 0,
                     "created_at": m.get("created_at", ""),
@@ -148,7 +186,13 @@ class DocumentStore:
         if ids:
             self._collection.delete(ids=ids)
             if self._bm25 is not None:
-                self._bm25.delete_by_prefix(f"{paper_id}::")
+                try:
+                    self._bm25.delete_by_prefix(f"{paper_id}::")
+                except Exception as e:
+                    logger.error(
+                        "BM25 delete failed after ChromaDB delete for paper %s. "
+                        "Run rebuild_bm25_index() to resync. Error: %s", paper_id, e,
+                    )
         return len(ids)
 
     def rebuild_bm25_index(self):
