@@ -65,22 +65,22 @@ async def _scope(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not args:
         current = _user_scopes.get(user_id)
         if current:
-            await update.message.reply_text(f"Current scope: {current}")
+            await update.message.reply_text(f"Current project: {current}\nUse /p all to clear.")
         else:
-            await update.message.reply_text("No scope set. Querying all papers.")
+            await update.message.reply_text("No project set. Querying all papers.\nUse /p <name> to set one.")
         return
 
     name = args[0]
     if name == "all":
         _user_scopes.pop(user_id, None)
-        await update.message.reply_text("Scope cleared. Querying all papers.")
+        await update.message.reply_text("Project cleared. Querying all papers.")
     else:
         pm = get_project_manager()
         if pm.get(name) is None:
-            await update.message.reply_text(f"Project '{name}' not found.")
+            await update.message.reply_text(f"Project '{name}' not found. Use /list to see projects.")
             return
         _user_scopes[user_id] = name
-        await update.message.reply_text(f"Scope set to '{name}'. All queries will target this project.")
+        await update.message.reply_text(f"Project set to '{name}'. Queries and /add will target this project.")
 
 
 async def _create_project(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -111,60 +111,72 @@ async def _list_projects(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _add_paper(update: Update, context: ContextTypes.DEFAULT_TYPE):
     args = context.args or []
     if not args:
-        await update.message.reply_text("Usage: /add <doi_url> [project]")
+        await update.message.reply_text("Usage: /add <doi_url> [core|project_name]")
         return
 
     doi_input = args[0]
-    project = args[1] if len(args) >= 2 else "general"
     doi = extract_doi(doi_input)
     if not doi:
         await update.message.reply_text("Invalid DOI.")
         return
 
-    # Auto-create "general" project if needed
-    if project == "general":
+    # Determine destination: explicit arg > current scope > core
+    user_id = update.effective_user.id
+    dest = args[1] if len(args) >= 2 else None
+    if dest is None:
+        dest = _user_scopes.get(user_id) or "core"
+
+    is_core = dest == "core"
+    project = None if is_core else dest
+
+    # Validate project exists
+    if project:
         pm = get_project_manager()
-        if pm.get("general") is None:
-            pm.create("general", "Default collection")
+        if pm.get(project) is None:
+            await update.message.reply_text(f"Project '{project}' not found. Use /create first.")
+            return
 
-    await update.message.reply_text(f"Fetching paper {doi}...")
+    dest_label = "Core Library" if is_core else f"project '{project}'"
+    await update.message.reply_text(f"Fetching and indexing {doi} → {dest_label}...")
 
-    from backend.ingestion.router import _ingest_pdf
-    import httpx
+    from backend.ingestion.pdf_fetcher import fetch_pdf_for_doi
+    from backend.ingestion.router import _ingest_pdf, _route_paper
 
-    # Fetch PDF via Unpaywall
-    pdf_path = None
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.get(
-                f"https://api.unpaywall.org/v2/{doi}",
-                params={"email": backend.config.settings.crossref_email or "test@example.com"},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                oa_loc = data.get("best_oa_location") or {}
-                pdf_url = oa_loc.get("url_for_pdf")
-                if pdf_url:
-                    backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
-                    pdf_resp = await client.get(pdf_url, follow_redirects=True)
-                    if pdf_resp.status_code == 200:
-                        pdf_path = backend.config.settings.raw_dir / f"{doi.replace('/', '_')}.pdf"
-                        pdf_path.write_bytes(pdf_resp.content)
-    except Exception as e:
-        logger.warning("Failed to fetch PDF: %s", e)
-
+    pdf_path = await fetch_pdf_for_doi(doi)
     if not pdf_path:
-        await update.message.reply_text("Could not fetch PDF. Please upload via web UI.")
+        await update.message.reply_text("Could not fetch PDF from any open-access source. Please upload via web UI.")
         return
 
     result = await _ingest_pdf(pdf_path, project=project, doi=doi)
 
-    from backend.ingestion.router import _route_paper
-    _route_paper(result, project=project, core=False)
+    if result.get("duplicate"):
+        await update.message.reply_text(f"Already in the library: {result.get('title', 'Unknown')}")
+        return
+
+    _route_paper(result, project=project, core=is_core)
 
     chunks = result.get("chunks", 0)
     title = result.get("title", "Unknown")
-    await update.message.reply_text(f"Added '{title}' to project '{project}' ({chunks} chunks).")
+    warnings = result.get("warnings", [])
+    msg = f"Added '{title}' to {dest_label} ({chunks} chunks)."
+    if warnings:
+        msg += "\nWarnings: " + "; ".join(warnings)
+    await update.message.reply_text(msg)
+
+
+async def _help(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Skalalab Vault Bot\n\n"
+        "Just type a question to query the paper library.\n\n"
+        "Commands:\n"
+        "/p - show current project scope\n"
+        "/p <name> - set scope (queries target this project)\n"
+        "/p all - clear scope (query all papers)\n"
+        "/add <doi> [core|project] - add paper by DOI\n"
+        "/create <name> [description] - create a project\n"
+        "/list - list all projects\n"
+        "/help - show this message"
+    )
 
 
 async def _unauthorized(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -194,10 +206,12 @@ def create_bot() -> Application:
         allow = filters.ALL
         deny = None
 
+    app.add_handler(CommandHandler("help", _help, filters=allow))
+    app.add_handler(CommandHandler("start", _help, filters=allow))
     app.add_handler(CommandHandler("create", _create_project, filters=allow))
     app.add_handler(CommandHandler("list", _list_projects, filters=allow))
     app.add_handler(CommandHandler("add", _add_paper, filters=allow))
-    app.add_handler(CommandHandler("scope", _scope, filters=allow))
+    app.add_handler(CommandHandler("p", _scope, filters=allow))
     app.add_handler(MessageHandler(allow & filters.TEXT & ~filters.COMMAND, _handle_query))
 
     if deny is not None:
