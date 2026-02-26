@@ -44,10 +44,9 @@ function PaperTable({
           </th>
           <th style={{ padding: "0.5rem" }}>Authors</th>
           <th style={{ padding: "0.5rem" }}>Journal</th>
-          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_year")}>
+          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }} onClick={() => toggleSort("paper_year")}>
             Year{arrow("paper_year")}
           </th>
-          <th style={{ padding: "0.5rem" }}>Chunks</th>
           {showDelete && <th style={{ padding: "0.5rem" }}></th>}
         </tr>
       </thead>
@@ -61,8 +60,7 @@ function PaperTable({
             </td>
             <td style={{ padding: "0.5rem" }}>{p.paper_authors}</td>
             <td style={{ padding: "0.5rem", fontSize: "0.9em", color: "#555" }}>{p.paper_journal}</td>
-            <td style={{ padding: "0.5rem" }}>{p.paper_year}</td>
-            <td style={{ padding: "0.5rem" }}>{p.chunk_count}</td>
+            <td style={{ padding: "0.5rem", whiteSpace: "nowrap" }}>{p.paper_year}</td>
             {showDelete && (
               <td style={{ padding: "0.5rem" }}>
                 <button onClick={() => onDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
