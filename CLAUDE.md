@@ -31,6 +31,7 @@ backend/
   config.py            # Settings from .env (pydantic-settings)
   models.py            # Dataclasses: Paper, ChunkMetadata, SearchResult, etc.
   ingestion/
+    catalog.py         # PaperCatalog: unified paper catalog (data/core_papers.json)
     parser.py          # Docling PDF parsing (hierarchy, tables, figures)
     chunker.py         # Sentence-aware chunking (1000 chars, 200 overlap)
     embedder.py        # SentenceTransformer wrapper (BAAI/bge-m3)
@@ -38,7 +39,9 @@ backend/
     reranker.py        # Cross-encoder reranker (BAAI/bge-reranker-v2-m3)
     store.py           # ChromaDB + hybrid RRF retrieval
     metadata.py        # DOI regex extraction + Crossref API resolution
-    dependencies.py    # Singleton DI for embedder, store, BM25, reranker
+    ingestion_log.py   # IngestionLog: per-DOI ingestion state tracking
+    pdf_fetcher.py     # Multi-source PDF fetcher (Unpaywall, S2, PMC)
+    dependencies.py    # Singleton DI for embedder, store, BM25, reranker, catalog, project manager
     router.py          # POST /papers (upload), POST /papers/doi (fetch+ingest)
   retrieval/
     search.py          # Stage 1-2: hybrid search + reranking
@@ -48,16 +51,27 @@ backend/
     rcs.py             # Deprecated: LLM relevance scoring (no longer in pipeline)
     router.py          # POST /query (orchestrates all 5 stages)
   management/
-    projects.py        # ProjectManager (JSON-backed)
-    router.py          # CRUD for /projects and /papers
+    projects.py        # ProjectManager: per-project directories (data/projects/{name}/)
+    router.py          # CRUD for /projects and /papers (reads catalog + ingestion log)
   telegram/
     bot.py             # Bot: query, /add, /scope, /create, /list
 frontend/              # React 19 + Vite + TypeScript + React Router 7
 scripts/
-  populate_skala.py    # Bulk paper ingestion from skala_papers.json
-  reingest_all.py      # Re-ingest all papers
-  reingest_failed.py   # Retry failed ingestions
-data/                  # Runtime: chroma/, raw/, raw/backbone/, bm25_index.json, projects.json
+  bulk_ingest.py       # 4-phase pipeline: discover, backbone, download, ingest
+  discover_core.py     # PubMed search for Skala MC first/last author papers
+  discover_backbone.py # Crossref reference mining for frequently cited papers
+  migrate_metadata.py  # One-time migration: legacy JSONs -> layered catalog
+data/                  # Runtime data (all JSON-backed, no database)
+  core_papers.json     # All known papers (skala + backbone + manual uploads)
+  ingestion_log.json   # Per-DOI ingestion outcomes (success/failed/partial)
+  bm25_index.json      # BM25 lexical search index
+  chroma/              # ChromaDB vector store
+  raw/                 # Downloaded PDFs (core papers)
+    backbone/          # Downloaded PDFs (backbone papers)
+  projects/
+    {name}/
+      config.json      # Project metadata (name, description, created_date)
+      papers.json      # DOIs of project-specific uploads
 ```
 
 ## Architecture
@@ -103,9 +117,32 @@ Stage 5 — Citation Verification                   [REMOTE API, non-determinist
 
 A typical query with 1 feedback round makes 4 API calls (1 generation + 1 feedback + 1 regeneration + 1 verification). With feedback disabled (0 rounds): 2 calls. Old RCS pipeline made N + 2 calls for N chunks.
 
+### Paper metadata tracking (3 layers)
+
+```
+Layer 1 — Paper Catalog (data/core_papers.json)
+  "What papers do we know about?"
+  Written by: discovery scripts (bulk), ingestion router (manual uploads)
+  Read by: GET /papers endpoint, bulk_ingest.py
+
+Layer 2 — Ingestion Log (data/ingestion_log.json)
+  "Was this paper successfully ingested?"
+  Written by: _ingest_pdf() on every ingestion attempt
+  Read by: GET /papers (filters to only successfully ingested), duplicate detection
+
+Layer 3 — Project Papers (data/projects/{name}/papers.json)
+  "What extra papers belong to this project?"
+  Core papers are visible to ALL projects (query scope inclusion)
+  Only project-specific uploads are listed here
+```
+
+`GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers), enriched with metadata from the catalog and chunk counts from the ingestion log.
+
 ### Ingestion pipeline
 
 PDF/DOI -> Docling parse -> sentence-aware chunking -> BGE-m3 embedding -> ChromaDB + BM25 index
+
+After ingestion: record in ingestion_log, append to core_papers.json (manual uploads), add DOI to project papers.json (if project specified).
 
 Metadata (authors, year, journal) resolved via Crossref API from DOI. Each chunk stores `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, and other metadata in ChromaDB.
 
@@ -140,7 +177,7 @@ All settings via `.env` (loaded by pydantic-settings). Key variables:
 - Dataclasses (not Pydantic models) for domain objects in `models.py`
 - Pydantic `BaseSettings` only for configuration
 - FastAPI routers in each subpackage's `router.py`
-- Singleton services via `dependencies.py` (lazy init)
+- Singleton services via `dependencies.py` (lazy init: embedder, store, BM25, reranker, ingestion log, catalog, project manager)
 - `AuthenticationError` is always re-raised (never silently caught)
 - LLM errors in the Telegram bot are surfaced to the user, not swallowed
 
@@ -148,12 +185,23 @@ All settings via `.env` (loaded by pydantic-settings). Key variables:
 
 **Add a paper by DOI:**
 ```bash
-curl -X POST http://localhost:8001/papers/doi -H 'Content-Type: application/json' -d '{"doi": "10.1234/example"}'
+curl -X POST http://localhost:8001/papers/doi -H 'Content-Type: application/json' -d '{"doi": "10.1234/example", "project": "my-project"}'
 ```
 
 **Query the system:**
 ```bash
 curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' -d '{"question": "How do people fit FLIM decays?"}'
+```
+
+**Bulk ingestion (discover + download + ingest):**
+```bash
+uv run python scripts/bulk_ingest.py                    # full pipeline
+uv run python scripts/bulk_ingest.py --skip-discover --skip-backbone --skip-download  # ingest only
+```
+
+**Migrate legacy metadata** (one-time, after upgrading from pre-catalog version):
+```bash
+uv run python scripts/migrate_metadata.py
 ```
 
 **Run on a different port** (default 8000 conflicts with second-brain):
