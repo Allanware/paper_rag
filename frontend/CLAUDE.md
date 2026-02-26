@@ -44,8 +44,47 @@ src/
 
 Vite proxies `/health`, `/query`, `/papers`, `/projects` to `http://localhost:8001` (see `vite.config.ts`).
 
+## Scope system
+
+Three scopes, controlled by `ScopeSelector` chip bar (shared via `ProjectContext`):
+
+| Scope | Meaning |
+|-------|---------|
+| `"all"` | All Papers — core + all project papers |
+| `"core"` | Core Library — core papers only |
+| `"<name>"` | Project — core + that project's papers |
+
+`ScopeSelector` accepts `showAll` prop (default `true`). Upload page passes `showAll={false}` to hide the "All Papers" chip.
+
 ## Page behaviors
 
-- **Upload page**: progress timer, colored status banners (success/error/warning/duplicate), surfaces backend warnings. Inputs disabled during processing. Auto-selects Core Library when scope is "all".
-- **Library page**: "All Papers" groups by Core Library + each project with headers/counts. Project view shows project papers first, then Core Library. Delete buttons are scope-aware (see `backend/management/CLAUDE.md`).
-- **Query page**: sends question + optional project scope, renders markdown answer with expandable citation cards.
+### Query page (`QueryPage.tsx`)
+- Scope selector: All Papers, Core Library, project chips
+- Scope → API mapping:
+  - `"all"` → `query(question)` — no filter, searches everything
+  - `"core"` → `query(question, { core_only: true })` — core papers only
+  - project → `query(question, { project: scope })` — core + project papers
+- Recent queries stored in `localStorage` (max 5), shown on input focus
+
+### Upload page (`UploadPage.tsx`)
+- Scope selector: Core Library, project chips only (`showAll={false}`)
+- Auto-redirects `"all"` → `"core"` on render
+- Scope → API mapping:
+  - `"core"` (or `"all"`) → `{ core: true }` — adds to Core Library
+  - project → `{ project: scope }` — adds to project
+- Two input methods: drag-and-drop / file picker (PDF only), or DOI text input
+- Progress timer, colored status banners (success/error/warning/duplicate), surfaces backend warnings. Inputs disabled during processing.
+
+### Library page (`LibraryPage.tsx` + `PaperList.tsx`)
+- Scope selector: All Papers, Core Library, project chips
+- Scope → API mapping:
+  - `"all"` → `listPapers({})` — all papers
+  - `"core"` → `listPapers({ scope: "core" })` — core papers only
+  - project → `listPapers({ project: scope })` — core + project papers
+- Papers grouped into sections with headers and counts
+- Section order: project view shows project papers first, then Core Library; "all" view shows Core Library first, then each project
+- Sortable by title (alpha) or year (default: year descending)
+- Delete rules:
+  - `"all"` view → no delete buttons
+  - `"core"` view → delete allowed on core papers
+  - project view → delete only on project-level papers (not core section)
