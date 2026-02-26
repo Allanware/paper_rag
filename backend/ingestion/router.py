@@ -5,26 +5,99 @@ import logging
 import uuid
 from pathlib import Path
 
-import httpx
 from fastapi import APIRouter, File, Query, UploadFile
 
 import backend.config
+from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.chunker import chunk_sections
-from backend.ingestion.dependencies import get_store
+from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
 from backend.ingestion.metadata import extract_doi, resolve_doi
 from backend.ingestion.parser import parse_pdf
-from backend.models import ChunkMetadata, Paper
+from backend.ingestion.pdf_fetcher import fetch_pdf_for_doi
+from backend.models import ChunkMetadata, IngestionRecord, Paper
 
 logger = logging.getLogger(__name__)
-
-MIN_PDF_SIZE = 50_000  # 50 KB minimum for a valid PDF
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 
 
-async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | None = None) -> dict:
+def _append_to_catalog(catalog: PaperCatalog, result: dict) -> None:
+    """Append a successfully ingested paper to the catalog.
+
+    Deduplicates by DOI. Skips papers with no DOI or zero chunks.
+    """
+    doi = result.get("doi")
+    if not doi or result.get("chunks", 0) == 0 or result.get("duplicate"):
+        return
+
+    authors_abbreviated = []
+    for author in result.get("authors", []):
+        if "," in author:
+            parts = author.split(",", 1)
+            family = parts[0].strip()
+            given = parts[1].strip()
+            initials = "".join(w[0].upper() for w in given.split() if w)
+            authors_abbreviated.append(f"{family} {initials}")
+        else:
+            authors_abbreviated.append(author)
+
+    catalog.append({
+        "doi": doi,
+        "title": result.get("title", ""),
+        "year": result.get("year", 0),
+        "journal": result.get("journal", ""),
+        "authors": authors_abbreviated,
+        "source": "manual",
+        "author_position": "n/a",
+        "pmid": "",
+    })
+
+
+async def _ingest_pdf(
+    pdf_path: Path, project: str | None = None, doi: str | None = None, force: bool = False,
+) -> dict:
     """Shared ingestion logic for PDF upload and DOI add."""
+    warnings: list[str] = []
+    log = get_ingestion_log()
+    store = get_store()
+
+    # Check for duplicate by DOI before expensive parsing
+    if doi and not force:
+        log_entry = log.get_by_doi(doi)
+        if log_entry and log_entry["status"] == "success":
+            return {
+                "paper_id": log_entry["paper_id"],
+                "title": log_entry["title"],
+                "chunks": log_entry["chunk_count"],
+                "duplicate": True,
+                "message": f"Paper with DOI {doi} already exists.",
+            }
+        existing = store.find_paper_by_doi(doi)
+        if existing:
+            return {
+                "paper_id": existing["paper_id"],
+                "title": existing["paper_title"],
+                "chunks": existing["chunk_count"],
+                "duplicate": True,
+                "message": f"Paper with DOI {doi} already exists.",
+            }
+    elif doi and force:
+        existing = store.find_paper_by_doi(doi)
+        if existing:
+            logger.info("Force re-ingest: deleting existing paper %s (DOI: %s)", existing["paper_id"], doi)
+            store.delete_paper(existing["paper_id"])
+            log.delete(doi)
+
     parsed = parse_pdf(pdf_path)
+    if parsed.error:
+        warnings.append(f"PDF parsing error: {parsed.error}")
+        if not parsed.sections:
+            log.record(IngestionRecord(
+                doi=doi or "", paper_id="", status="failed",
+                chunk_count=0, title=parsed.title, filename=pdf_path.name,
+                warnings=warnings, error=parsed.error,
+            ))
+            return {"paper_id": None, "title": parsed.title, "chunks": 0, "warnings": warnings, "error": parsed.error}
 
     # Resolve metadata via DOI if available
     paper_meta = {"title": parsed.title, "authors": [], "year": 0, "journal": "", "doi": doi}
@@ -33,8 +106,31 @@ async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | Non
         try:
             crossref_meta = await resolve_doi(found_doi)
             paper_meta.update(crossref_meta)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Crossref metadata resolution failed for DOI %s: %s", found_doi, e)
+            warnings.append(f"Metadata resolution failed for DOI {found_doi}: {e}")
+
+    # Check for duplicate by DOI discovered from the PDF (when original doi param was None)
+    effective_doi = paper_meta.get("doi") or found_doi
+    if effective_doi and not doi and not force:
+        log_entry = log.get_by_doi(effective_doi)
+        if log_entry and log_entry["status"] == "success":
+            return {
+                "paper_id": log_entry["paper_id"],
+                "title": log_entry["title"],
+                "chunks": log_entry["chunk_count"],
+                "duplicate": True,
+                "message": f"Paper with DOI {effective_doi} already exists.",
+            }
+        existing = store.find_paper_by_doi(effective_doi)
+        if existing:
+            return {
+                "paper_id": existing["paper_id"],
+                "title": existing["paper_title"],
+                "chunks": existing["chunk_count"],
+                "duplicate": True,
+                "message": f"Paper with DOI {effective_doi} already exists.",
+            }
 
     paper_id = str(uuid.uuid4())
     projects = [project] if project else []
@@ -67,14 +163,24 @@ async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | Non
             chunk_index=i,
             projects=json.dumps(projects),
             paper_doi=paper.doi or "",
+            paper_journal=paper.journal or "",
         )
         for i, c in enumerate(chunks)
     ]
 
-    store = get_store()
     store.add_chunks(texts, metadatas)
 
     paper.chunk_count = len(chunks)
+
+    log.record(IngestionRecord(
+        doi=paper.doi or "",
+        paper_id=paper_id,
+        status="success",
+        chunk_count=len(chunks),
+        title=paper.title,
+        filename=pdf_path.name,
+        warnings=warnings,
+    ))
 
     return {
         "paper_id": paper_id,
@@ -82,7 +188,9 @@ async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | Non
         "authors": paper.authors,
         "year": paper.year,
         "doi": paper.doi,
+        "journal": paper.journal or "",
         "chunks": len(chunks),
+        "warnings": warnings,
     }
 
 
@@ -90,142 +198,34 @@ async def _ingest_pdf(pdf_path: Path, project: str | None = None, doi: str | Non
 async def upload_pdf(
     file: UploadFile = File(...),
     project: str | None = Query(None),
+    force: bool = Query(False),
 ):
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
     dest = backend.config.settings.raw_dir / file.filename
     content = await file.read()
     dest.write_bytes(content)
-    return await _ingest_pdf(dest, project=project)
-
-
-def _is_valid_pdf_bytes(content: bytes) -> bool:
-    """Check that downloaded content looks like a real PDF."""
-    return len(content) >= MIN_PDF_SIZE and content[:5] == b"%PDF-"
-
-
-async def _try_unpaywall(doi: str, client: httpx.AsyncClient) -> str | None:
-    """Try Unpaywall API for open-access PDF URL."""
-    email = backend.config.settings.crossref_email or "skalalab@wisc.edu"
-    try:
-        resp = await client.get(
-            f"https://api.unpaywall.org/v2/{doi}",
-            params={"email": email},
-        )
-        if resp.status_code != 200:
-            logger.info("Unpaywall returned %d for %s", resp.status_code, doi)
-            return None
-        data = resp.json()
-        # Check best_oa_location first, then iterate all locations
-        best = data.get("best_oa_location") or {}
-        if best.get("url_for_pdf"):
-            return best["url_for_pdf"]
-        for loc in data.get("oa_locations", []):
-            if loc.get("url_for_pdf"):
-                return loc["url_for_pdf"]
-    except Exception as e:
-        logger.warning("Unpaywall error for %s: %s", doi, e)
-    return None
-
-
-async def _try_semantic_scholar(doi: str, client: httpx.AsyncClient) -> str | None:
-    """Try Semantic Scholar API for open-access PDF URL."""
-    try:
-        resp = await client.get(
-            f"https://api.semanticscholar.org/graph/v1/paper/DOI:{doi}",
-            params={"fields": "openAccessPdf,isOpenAccess"},
-        )
-        if resp.status_code == 200:
-            oa = resp.json().get("openAccessPdf")
-            if oa and oa.get("url"):
-                return oa["url"]
-    except Exception as e:
-        logger.warning("Semantic Scholar error for %s: %s", doi, e)
-    return None
-
-
-async def _try_openalex(doi: str, client: httpx.AsyncClient) -> str | None:
-    """Try OpenAlex API for open-access PDF URL."""
-    try:
-        resp = await client.get(
-            f"https://api.openalex.org/works/doi:{doi}",
-            headers={"User-Agent": "SkalaLabVault/1.0 (mailto:skalalab@wisc.edu)"},
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            best = data.get("best_oa_location") or {}
-            if best.get("pdf_url"):
-                return best["pdf_url"]
-            for loc in data.get("locations", []):
-                if loc.get("pdf_url"):
-                    return loc["pdf_url"]
-    except Exception as e:
-        logger.warning("OpenAlex error for %s: %s", doi, e)
-    return None
-
-
-async def _try_europepmc(doi: str, client: httpx.AsyncClient) -> str | None:
-    """Try Europe PMC for open-access PDF URL."""
-    try:
-        resp = await client.get(
-            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-            params={"query": f"DOI:{doi}", "format": "json", "resultType": "core"},
-        )
-        if resp.status_code == 200:
-            results = resp.json().get("resultList", {}).get("result", [])
-            for r in results:
-                pmcid = r.get("pmcid")
-                if pmcid:
-                    return f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf"
-    except Exception as e:
-        logger.warning("Europe PMC error for %s: %s", doi, e)
-    return None
-
-
-async def _fetch_pdf_for_doi(doi: str) -> Path | None:
-    """Try multiple OA sources to download a PDF for a DOI."""
-    dest = backend.config.settings.raw_dir / f"{doi.replace('/', '_')}.pdf"
-    if dest.exists() and _is_valid_pdf_bytes(dest.read_bytes()):
-        logger.info("PDF already cached: %s", dest.name)
-        return dest
-
-    backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
-
-    sources = [
-        ("Unpaywall", _try_unpaywall),
-        ("Semantic Scholar", _try_semantic_scholar),
-        ("OpenAlex", _try_openalex),
-        ("Europe PMC", _try_europepmc),
-    ]
-
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-        for source_name, source_fn in sources:
-            pdf_url = await source_fn(doi, client)
-            if not pdf_url:
-                logger.info("%s: no PDF URL for %s", source_name, doi)
-                continue
-            logger.info("%s: found URL %s", source_name, pdf_url[:120])
-            try:
-                pdf_resp = await client.get(pdf_url)
-                if pdf_resp.status_code == 200 and _is_valid_pdf_bytes(pdf_resp.content):
-                    dest.write_bytes(pdf_resp.content)
-                    logger.info("Downloaded PDF via %s: %s (%d bytes)", source_name, dest.name, len(pdf_resp.content))
-                    return dest
-                logger.info("%s: invalid PDF response (status=%d, size=%d)", source_name, pdf_resp.status_code, len(pdf_resp.content))
-            except Exception as e:
-                logger.warning("%s: download failed for %s: %s", source_name, pdf_url[:80], e)
-    return None
+    result = await _ingest_pdf(dest, project=project, force=force)
+    _append_to_catalog(get_catalog(), result)
+    if project and result.get("doi") and result.get("chunks", 0) > 0 and not result.get("duplicate"):
+        get_project_manager().add_paper(project, result["doi"])
+    return result
 
 
 @router.post("/doi")
 async def add_by_doi(body: dict):
     doi_input = body.get("doi", "")
     project = body.get("project")
+    force = body.get("force", False)
     doi = extract_doi(doi_input)
     if not doi:
         return {"error": "Invalid DOI"}
 
-    pdf_path = await _fetch_pdf_for_doi(doi)
+    pdf_path = await fetch_pdf_for_doi(doi)
     if not pdf_path:
         return {"error": "Could not fetch PDF from any open-access source. Please upload manually.", "doi": doi}
 
-    return await _ingest_pdf(pdf_path, project=project, doi=doi)
+    result = await _ingest_pdf(pdf_path, project=project, doi=doi, force=force)
+    _append_to_catalog(get_catalog(), result)
+    if project and result.get("doi") and result.get("chunks", 0) > 0 and not result.get("duplicate"):
+        get_project_manager().add_paper(project, result["doi"])
+    return result
