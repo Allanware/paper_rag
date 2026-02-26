@@ -66,7 +66,7 @@ data/                  # Runtime data (all JSON-backed, no database)
   ingestion_log.json   # Per-DOI ingestion outcomes (success/failed/partial)
   bm25_index.json      # BM25 lexical search index
   chroma/              # ChromaDB vector store
-  raw/                 # Downloaded PDFs (core papers)
+  raw/                 # PDF cache (all papers, named {doi}.pdf; deleted on paper removal)
     backbone/          # Downloaded PDFs (backbone papers)
   projects/
     {name}/
@@ -138,22 +138,35 @@ Layer 3 — Project Papers (data/projects/{name}/papers.json)
   Written by: manual upload without core=true (when project is selected)
 ```
 
-`GET /papers` returns ingested core papers only.
+`GET /papers` returns all ingested papers (core + all projects), each with a `group` field ("Core Library" or project name).
+`GET /papers?scope=core` returns ingested core papers only.
 `GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers).
 
 Upload routing: `core=true` → core_papers.json, `project=X` → project papers.json.
+Upload page auto-selects Core Library when scope is "all" (no ambiguous destination).
+Duplicate detection: if DOI already exists in ingestion log, upload is rejected and the uploaded PDF is cleaned up from `data/raw/`.
+Uploaded PDFs are renamed to `{doi}.pdf` (slashes replaced with underscores).
+
 Delete rules (scope-aware):
-- Core Library view: delete button on core papers (full delete: ChromaDB + ingestion log + core_papers.json + all project refs).
+- Core Library view: delete button on core papers (full delete: ChromaDB + BM25 + ingestion log + core_papers.json + all project refs + PDF from data/raw/).
 - Project view: delete button only on project-level papers (not on core papers shown in that view).
 - All Papers view: no delete buttons (papers must be deleted from their owning scope).
+
+Library grouping: "All Papers" view groups papers into sections (Core Library, then each project) with headers and counts. Project view shows project papers first, then Core Library.
 
 ### Ingestion pipeline
 
 PDF/DOI -> Docling parse -> sentence-aware chunking -> BGE-m3 embedding -> ChromaDB + BM25 index
 
-After ingestion: record in ingestion_log.json. Paper metadata routed to core_papers.json (if core=true) or project papers.json (if project specified).
+After ingestion: record in ingestion_log.json (DOI keys always lowercased). Paper metadata routed to core_papers.json (if core=true) or project papers.json (if project specified).
 
-Metadata (authors, year, journal) resolved via Crossref API from DOI. Each chunk stores `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, and other metadata in ChromaDB.
+Metadata (authors, year, journal) resolved via Crossref API from DOI. Crossref titles are whitespace-normalized (handles inline HTML tags like `<i>`). Each chunk stores `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, and other metadata in ChromaDB.
+
+### Frontend
+
+React 19 + Vite + TypeScript. Development: `npm run dev` on port 5173 (proxies API to 8001). Production: `npm run build` creates `frontend/dist/`, served by FastAPI at port 8001.
+
+Upload page shows progress timer, colored status banners (success/error/warning/duplicate), and surfaces backend warnings. Inputs disabled during processing.
 
 ### Telegram bot
 
