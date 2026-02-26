@@ -34,6 +34,23 @@ Stage 5 — Citation Verification                   [REMOTE API, non-determinist
 
 A typical query with 1 feedback round: 4 API calls. With feedback disabled: 2 calls.
 
+## Query scope filtering
+
+Scope filtering happens at Stage 1 (in `store.py` search) and is maintained through Stage 4 (feedback re-retrieval). Stages 3 and 5 operate only on the results they receive — no additional filtering.
+
+| Scope | API params | ChromaDB filter | Returns |
+|-------|-----------|-----------------|---------|
+| All Papers | `project=None, core_only=False` | No filter | Everything |
+| Core Library | `project=None, core_only=True` | `projects == "[]"` | Core papers only |
+| Project X | `project="X", core_only=False` | `projects == "[]" OR projects == '["X"]'` | Core + project X papers |
+
+Papers are stored with `projects` as a JSON-serialized list string: `"[]"` for core, `'["project_name"]'` for project papers. ChromaDB's `$contains` operator does **not** do substring matching on strings, so all filters use `$eq` with exact values.
+
+Three layers of filtering enforce scope:
+1. **ChromaDB where filter** — vector search only returns matching documents
+2. **BM25 post-filter** — lexical results filtered to match scope (via `_chunk_is_core` / `_chunk_in_project`)
+3. **Safety post-filter** — final JSON-parsed check before results are returned
+
 ## Hyperparameters
 
 | Parameter | Default | Where | Meaning |

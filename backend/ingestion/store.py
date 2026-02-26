@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import asdict
 from pathlib import Path
@@ -81,7 +82,11 @@ class DocumentStore:
         if core_only:
             where_filter = {"projects": {"$eq": "[]"}}
         elif project:
-            where_filter = {"projects": {"$contains": project}}
+            # Project scope = core papers + project papers
+            where_filter = {"$or": [
+                {"projects": {"$eq": "[]"}},
+                {"projects": {"$eq": json.dumps([project])}},
+            ]}
 
         embedding = self._embed([query])
         count = self._collection.count()
@@ -113,8 +118,12 @@ class DocumentStore:
                 core_ids = {r[0] for r in vec_ranked}
                 bm25_ranked = [(id_, s) for id_, s in bm25_ranked if id_ in core_ids or self._chunk_is_core(id_)]
             elif project:
-                project_ids = {r[0] for r in vec_ranked}
-                bm25_ranked = [(id_, s) for id_, s in bm25_ranked if id_ in project_ids or self._chunk_in_project(id_, project)]
+                # Allow both core and project chunks for project scope
+                vec_id_set = {r[0] for r in vec_ranked}
+                bm25_ranked = [
+                    (id_, s) for id_, s in bm25_ranked
+                    if id_ in vec_id_set or self._chunk_in_project(id_, project) or self._chunk_is_core(id_)
+                ]
             fused = _reciprocal_rank_fusion([vec_ranked, bm25_ranked])
         else:
             fused = vec_ranked
@@ -131,8 +140,12 @@ class DocumentStore:
                 text, meta = vec_lookup[doc_id]
                 if core_only and meta.get("projects", "[]") != "[]":
                     continue
-                if project and project not in meta.get("projects", ""):
-                    continue
+                if project:
+                    projs_raw = meta.get("projects", "[]")
+                    # Project scope: allow core papers and project papers
+                    projs_list = json.loads(projs_raw) if projs_raw else []
+                    if projs_list and project not in projs_list:
+                        continue
                 out.append(SearchResult(text=text, metadata=meta, score=rrf_score))
         return out
 
@@ -149,7 +162,8 @@ class DocumentStore:
         try:
             result = self._collection.get(ids=[chunk_id], include=["metadatas"])
             if result["metadatas"]:
-                return project in result["metadatas"][0].get("projects", "")
+                projs = json.loads(result["metadatas"][0].get("projects", "[]"))
+                return project in projs
         except Exception:
             pass
         return False

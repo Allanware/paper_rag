@@ -29,13 +29,38 @@ def test_add_and_search(tmp_path):
 
 
 def test_search_with_project_filter(tmp_path):
+    """Project scope returns core papers + project papers, excludes other projects."""
     store = DocumentStore(chroma_dir=tmp_path / "chroma")
     store.add_chunks(
-        ["FLIM for cancer", "protein folding"],
-        [_make_meta("p1", 0, ["flim-review"]), _make_meta("p2", 0, ["other"])],
+        ["FLIM for cancer research", "protein folding core", "unrelated other project"],
+        [
+            _make_meta("p1", 0, ["flim-review"]),   # project paper
+            _make_meta("p2", 0),                      # core paper (projects=[])
+            _make_meta("p3", 0, ["other"]),           # other project paper
+        ],
     )
-    results = store.search("cancer", top_k=5, project="flim-review")
-    assert all("flim-review" in r.metadata.get("projects", "") for r in results)
+    results = store.search("research", top_k=5, project="flim-review")
+    result_ids = {r.metadata["paper_id"] for r in results}
+    # Should include project paper and core paper, but not other project
+    assert "p1" in result_ids, "project paper should be included"
+    assert "p2" in result_ids, "core paper should be included in project scope"
+    assert "p3" not in result_ids, "other project paper should be excluded"
+
+
+def test_search_core_only(tmp_path):
+    """Core scope returns only core papers, excludes all project papers."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["core paper about FLIM", "project paper about FLIM"],
+        [
+            _make_meta("p1", 0),                      # core paper
+            _make_meta("p2", 0, ["flim-review"]),     # project paper
+        ],
+    )
+    results = store.search("FLIM", top_k=5, core_only=True)
+    result_ids = {r.metadata["paper_id"] for r in results}
+    assert "p1" in result_ids, "core paper should be included"
+    assert "p2" not in result_ids, "project paper should be excluded from core scope"
 
 
 def test_delete_paper(tmp_path):
