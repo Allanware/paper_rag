@@ -1,10 +1,7 @@
-from backend.ingestion.catalog import PaperCatalog
+from backend.ingestion.router import _build_project_paper
 
 
-def test_append_to_catalog_adds_manual_paper(tmp_path):
-    from backend.ingestion.router import _append_to_catalog
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
-
+def test_build_project_paper_from_result():
     result = {
         "doi": "10.1/test",
         "title": "Test Paper",
@@ -13,37 +10,23 @@ def test_append_to_catalog_adds_manual_paper(tmp_path):
         "journal": "Test Journal",
         "chunks": 10,
     }
-
-    _append_to_catalog(catalog, result)
-    papers = catalog.list_all()
-    assert len(papers) == 1
-    assert papers[0]["source"] == "manual"
-    assert papers[0]["doi"] == "10.1/test"
-
-
-def test_append_to_catalog_skips_duplicates(tmp_path):
-    from backend.ingestion.router import _append_to_catalog
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
-
-    result = {"doi": "10.1/dup", "title": "T", "authors": [], "year": 2024, "journal": "", "chunks": 5}
-    _append_to_catalog(catalog, result)
-    _append_to_catalog(catalog, result)
-    assert len(catalog.list_all()) == 1
+    entry = _build_project_paper(result)
+    assert entry is not None
+    assert entry["source"] == "manual"
+    assert entry["doi"] == "10.1/test"
+    assert entry["title"] == "Test Paper"
 
 
-def test_append_to_catalog_skips_zero_chunks(tmp_path):
-    from backend.ingestion.router import _append_to_catalog
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+def test_build_project_paper_skips_duplicates():
+    result = {"doi": "10.1/dup", "title": "T", "authors": [], "year": 2024, "journal": "", "chunks": 5, "duplicate": True}
+    assert _build_project_paper(result) is None
 
+
+def test_build_project_paper_skips_zero_chunks():
     result = {"doi": "10.1/empty", "title": "T", "authors": [], "year": 2024, "journal": "", "chunks": 0}
-    _append_to_catalog(catalog, result)
-    assert len(catalog.list_all()) == 0
+    assert _build_project_paper(result) is None
 
 
-def test_append_to_catalog_skips_no_doi(tmp_path):
-    from backend.ingestion.router import _append_to_catalog
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
-
+def test_build_project_paper_skips_no_doi():
     result = {"doi": None, "title": "T", "authors": [], "year": 2024, "journal": "", "chunks": 5}
-    _append_to_catalog(catalog, result)
-    assert len(catalog.list_all()) == 0
+    assert _build_project_paper(result) is None

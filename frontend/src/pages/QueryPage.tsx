@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import Markdown from "react-markdown";
 import { query, type QueryResult } from "../api";
+import { useProject } from "../contexts/ProjectContext";
+import ScopeSelector from "../components/ScopeSelector";
 
 const RECENT_QUERIES_KEY = "recentQueries";
 const MAX_RECENT = 5;
@@ -22,12 +24,15 @@ function saveRecentQuery(q: string) {
 
 export default function QueryPage() {
   const [question, setQuestion] = useState("");
-  const [project, setProject] = useState("");
+  const { scope } = useProject();
   const [result, setResult] = useState<QueryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [showRecent, setShowRecent] = useState(false);
+
+  // Map scope to project param for query API
+  const queryProject = scope !== "all" && scope !== "core" ? scope : undefined;
 
   useEffect(() => {
     setRecentQueries(loadRecentQueries());
@@ -40,7 +45,7 @@ export default function QueryPage() {
     setLoading(true);
     setError("");
     try {
-      const res = await query(question, project || undefined);
+      const res = await query(question, queryProject);
       setResult(res);
       saveRecentQuery(question.trim());
       setRecentQueries(loadRecentQueries());
@@ -59,6 +64,7 @@ export default function QueryPage() {
   return (
     <div>
       <h1>Ask the Vault</h1>
+      <ScopeSelector />
       <form onSubmit={handleSubmit}>
         <div style={{ marginBottom: "0.5rem", position: "relative" }}>
           <input
@@ -108,14 +114,7 @@ export default function QueryPage() {
             </ul>
           )}
         </div>
-        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem" }}>
-          <input
-            type="text"
-            value={project}
-            onChange={(e) => setProject(e.target.value)}
-            placeholder="Project filter (optional)"
-            style={{ padding: "0.5rem" }}
-          />
+        <div style={{ marginBottom: "1rem" }}>
           <button type="submit" disabled={loading} style={{ padding: "0.5rem 1rem" }}>
             {loading ? "Searching..." : "Search"}
           </button>

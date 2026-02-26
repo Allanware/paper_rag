@@ -47,6 +47,19 @@ class PaperCatalog:
         self._save()
         return True
 
+    def remove(self, doi: str) -> bool:
+        """Remove a paper by DOI. Returns True if found and removed."""
+        doi_lower = doi.lower().strip()
+        if doi_lower not in self._doi_index:
+            return False
+        self._papers = [
+            p for p in self._papers
+            if (p.get("doi") or "").lower().strip() != doi_lower
+        ]
+        self._doi_index.discard(doi_lower)
+        self._save()
+        return True
+
     def merge(self, new_papers: list[dict]) -> int:
         """Merge new papers, deduplicating by DOI. Returns count of added papers."""
         added = 0

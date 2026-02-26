@@ -62,7 +62,7 @@ scripts/
   discover_backbone.py # Crossref reference mining for frequently cited papers
   migrate_metadata.py  # One-time migration: legacy JSONs -> layered catalog
 data/                  # Runtime data (all JSON-backed, no database)
-  core_papers.json     # All known papers (skala + backbone + manual uploads)
+  core_papers.json     # Core papers (discovered + manually added with core=true)
   ingestion_log.json   # Per-DOI ingestion outcomes (success/failed/partial)
   bm25_index.json      # BM25 lexical search index
   chroma/              # ChromaDB vector store
@@ -71,7 +71,7 @@ data/                  # Runtime data (all JSON-backed, no database)
   projects/
     {name}/
       config.json      # Project metadata (name, description, created_date)
-      papers.json      # DOIs of project-specific uploads
+      papers.json      # Project-specific paper entries (full metadata, not just DOIs)
 ```
 
 ## Architecture
@@ -120,10 +120,11 @@ A typical query with 1 feedback round makes 4 API calls (1 generation + 1 feedba
 ### Paper metadata tracking (3 layers)
 
 ```
-Layer 1 — Paper Catalog (data/core_papers.json)
-  "What papers do we know about?"
-  Written by: discovery scripts (bulk), ingestion router (manual uploads)
+Layer 1 — Core Paper Catalog (data/core_papers.json)
+  "What core papers does the lab track?"
+  Written by: discovery scripts (bulk_ingest.py), manual upload with core=true
   Read by: GET /papers endpoint, bulk_ingest.py
+  Deleted from: DELETE /papers/{id} endpoint
 
 Layer 2 — Ingestion Log (data/ingestion_log.json)
   "Was this paper successfully ingested?"
@@ -133,16 +134,21 @@ Layer 2 — Ingestion Log (data/ingestion_log.json)
 Layer 3 — Project Papers (data/projects/{name}/papers.json)
   "What extra papers belong to this project?"
   Core papers are visible to ALL projects (query scope inclusion)
-  Only project-specific uploads are listed here
+  Only project-specific uploads are stored here (full metadata entries)
+  Written by: manual upload without core=true (when project is selected)
 ```
 
-`GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers), enriched with metadata from the catalog and chunk counts from the ingestion log.
+`GET /papers` returns ingested core papers only.
+`GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers).
+
+Upload routing: `core=true` → core_papers.json, `project=X` → project papers.json.
+Delete: removes from ChromaDB + ingestion log + core_papers.json + all project papers.
 
 ### Ingestion pipeline
 
 PDF/DOI -> Docling parse -> sentence-aware chunking -> BGE-m3 embedding -> ChromaDB + BM25 index
 
-After ingestion: record in ingestion_log, append to core_papers.json (manual uploads), add DOI to project papers.json (if project specified).
+After ingestion: record in ingestion_log.json. Paper metadata routed to core_papers.json (if core=true) or project papers.json (if project specified).
 
 Metadata (authors, year, journal) resolved via Crossref API from DOI. Each chunk stores `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, and other metadata in ChromaDB.
 
@@ -183,9 +189,14 @@ All settings via `.env` (loaded by pydantic-settings). Key variables:
 
 ## Common tasks
 
-**Add a paper by DOI:**
+**Add a paper by DOI (to a project):**
 ```bash
 curl -X POST http://localhost:8001/papers/doi -H 'Content-Type: application/json' -d '{"doi": "10.1234/example", "project": "my-project"}'
+```
+
+**Add a paper by DOI (to core library):**
+```bash
+curl -X POST http://localhost:8001/papers/doi -H 'Content-Type: application/json' -d '{"doi": "10.1234/example", "core": true}'
 ```
 
 **Query the system:**

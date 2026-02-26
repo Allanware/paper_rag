@@ -1,0 +1,77 @@
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
+import { listProjects, createProject, deleteProject, type Project } from "../api";
+
+const STORAGE_KEY = "selectedScope";
+
+/** "all" = all papers, "core" = core library, anything else = project name */
+export type Scope = "all" | "core" | string;
+
+interface ProjectContextValue {
+  projects: Project[];
+  scope: Scope;
+  setScope: (scope: Scope) => void;
+  refreshProjects: () => Promise<Project[]>;
+  handleCreateProject: (name: string, description?: string) => Promise<void>;
+  handleDeleteProject: (name: string) => Promise<void>;
+}
+
+const ProjectContext = createContext<ProjectContextValue | null>(null);
+
+export function ProjectProvider({ children }: { children: ReactNode }) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [scope, setScopeState] = useState<Scope>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY) ?? "all";
+    } catch {
+      return "all";
+    }
+  });
+
+  const refreshProjects = useCallback(async () => {
+    const list = await listProjects();
+    setProjects(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    refreshProjects().then((list) => {
+      // If the saved scope is a project that no longer exists, reset to "all"
+      if (scope !== "all" && scope !== "core" && !list.some((p) => p.name === scope)) {
+        setScopeState("all");
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    });
+  }, []);
+
+  const setScope = useCallback((s: Scope) => {
+    setScopeState(s);
+    localStorage.setItem(STORAGE_KEY, s);
+  }, []);
+
+  const handleCreateProject = useCallback(async (name: string, description = "") => {
+    await createProject(name, description);
+    await refreshProjects();
+    setScope(name);
+  }, [refreshProjects, setScope]);
+
+  const handleDeleteProject = useCallback(async (name: string) => {
+    if (!confirm(`Delete project "${name}"?`)) return;
+    await deleteProject(name);
+    const list = await refreshProjects();
+    if (scope === name || !list.some((p) => p.name === scope)) {
+      setScope("all");
+    }
+  }, [refreshProjects, setScope, scope]);
+
+  return (
+    <ProjectContext.Provider value={{ projects, scope, setScope, refreshProjects, handleCreateProject, handleDeleteProject }}>
+      {children}
+    </ProjectContext.Provider>
+  );
+}
+
+export function useProject() {
+  const ctx = useContext(ProjectContext);
+  if (!ctx) throw new Error("useProject must be used within ProjectProvider");
+  return ctx;
+}

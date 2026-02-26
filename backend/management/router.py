@@ -3,10 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
-from backend.ingestion.ingestion_log import IngestionLog
-from backend.management.projects import ProjectManager
 
 router = APIRouter(tags=["management"])
 
@@ -16,67 +13,90 @@ class CreateProjectRequest(BaseModel):
     description: str = ""
 
 
+def _format_authors(authors_raw) -> str:
+    if isinstance(authors_raw, list):
+        if len(authors_raw) == 0:
+            return "Unknown"
+        elif len(authors_raw) == 1:
+            return authors_raw[0]
+        elif len(authors_raw) == 2:
+            last1 = authors_raw[0].split(",")[0].split()[0] if authors_raw[0] else ""
+            last2 = authors_raw[1].split(",")[0].split()[0] if authors_raw[1] else ""
+            return f"{last1} & {last2}"
+        else:
+            last1 = authors_raw[0].split(",")[0].split()[0] if authors_raw[0] else ""
+            return f"{last1} et al."
+    return str(authors_raw)
+
+
 def _build_paper_list(
-    catalog: PaperCatalog,
-    log: IngestionLog,
-    pm: ProjectManager,
     project: str | None = None,
+    scope: str | None = None,
 ) -> list[dict]:
     """Build the paper list for the library endpoint.
 
-    Returns only successfully ingested papers, enriched with metadata
-    from the catalog and chunk counts from the ingestion log.
+    scope=core: only core catalog papers.
+    project=X: core papers + project X papers.
+    Neither (all): core papers + all project papers.
+    Only papers with a successful ingestion log entry are returned.
     """
+    catalog = get_catalog()
+    log = get_ingestion_log()
+    pm = get_project_manager()
+
     catalog_papers = catalog.list_all()
 
-    if project:
-        project_dois = {d.lower().strip() for d in pm.get_paper_dois(project)}
-        candidate_dois = {p["doi"].lower().strip() for p in catalog_papers if p.get("doi")}
-        candidate_dois |= project_dois
-    else:
-        candidate_dois = {p["doi"].lower().strip() for p in catalog_papers if p.get("doi")}
+    # Build metadata lookup starting with catalog
+    metadata_by_doi: dict[str, dict] = {}
+    for p in catalog_papers:
+        doi = (p.get("doi") or "").lower().strip()
+        if doi:
+            metadata_by_doi[doi] = p
 
+    if scope == "core":
+        # Only core catalog papers
+        candidate_dois = set(metadata_by_doi.keys())
+    elif project:
+        # Core + specific project papers
+        candidate_dois = set(metadata_by_doi.keys())
+        for p in pm.get_papers(project):
+            doi = (p.get("doi") or "").lower().strip()
+            if doi:
+                candidate_dois.add(doi)
+                if doi not in metadata_by_doi:
+                    metadata_by_doi[doi] = p
+    else:
+        # All: core + all project papers
+        candidate_dois = set(metadata_by_doi.keys())
+        for proj in pm.list_all():
+            for p in pm.get_papers(proj["name"]):
+                doi = (p.get("doi") or "").lower().strip()
+                if doi:
+                    candidate_dois.add(doi)
+                    if doi not in metadata_by_doi:
+                        metadata_by_doi[doi] = p
+
+    # Filter by successful ingestion
     all_records = log.all_records()
     ingested = {
         r["doi"]: r for r in all_records
         if r.get("doi") and r["status"] == "success" and r["doi"].lower().strip() in candidate_dois
     }
 
-    catalog_by_doi = {}
-    for p in catalog_papers:
-        doi = p.get("doi", "")
-        if doi:
-            catalog_by_doi[doi.lower().strip()] = p
-
     result = []
     for doi, record in ingested.items():
-        catalog_entry = catalog_by_doi.get(doi.lower().strip(), {})
-        authors_raw = catalog_entry.get("authors", [])
-        if isinstance(authors_raw, list):
-            if len(authors_raw) == 0:
-                authors_str = "Unknown"
-            elif len(authors_raw) == 1:
-                authors_str = authors_raw[0]
-            elif len(authors_raw) == 2:
-                last1 = authors_raw[0].split(",")[0].split()[-1] if authors_raw[0] else ""
-                last2 = authors_raw[1].split(",")[0].split()[-1] if authors_raw[1] else ""
-                authors_str = f"{last1} & {last2}"
-            else:
-                last1 = authors_raw[0].split(",")[0].split()[-1] if authors_raw[0] else ""
-                authors_str = f"{last1} et al."
-        else:
-            authors_str = str(authors_raw)
+        entry = metadata_by_doi.get(doi.lower().strip(), {})
 
         result.append({
             "paper_id": record.get("paper_id", ""),
-            "paper_title": catalog_entry.get("title") or record.get("title", ""),
-            "paper_authors": authors_str,
-            "paper_year": catalog_entry.get("year") or record.get("year", 0),
+            "paper_title": entry.get("title") or record.get("title", ""),
+            "paper_authors": _format_authors(entry.get("authors", [])),
+            "paper_year": entry.get("year") or record.get("year", 0),
             "paper_doi": doi,
-            "paper_journal": catalog_entry.get("journal", ""),
+            "paper_journal": entry.get("journal", ""),
             "chunk_count": record.get("chunk_count", 0),
             "created_at": record.get("timestamp", ""),
-            "source": catalog_entry.get("source", "unknown"),
+            "source": entry.get("source", "unknown"),
         })
 
     return result
@@ -99,11 +119,8 @@ async def delete_project(name: str):
 
 
 @router.get("/papers")
-async def list_papers(project: str | None = None):
-    catalog = get_catalog()
-    log = get_ingestion_log()
-    pm = get_project_manager()
-    return _build_paper_list(catalog, log, pm, project=project)
+async def list_papers(project: str | None = None, scope: str | None = None):
+    return _build_paper_list(project=project, scope=scope)
 
 
 @router.delete("/papers/{paper_id}")
@@ -123,6 +140,7 @@ async def delete_paper(paper_id: str):
 
     if paper_doi:
         log.delete(paper_doi)
+        get_catalog().remove(paper_doi)
         pm.remove_paper_from_all(paper_doi)
 
     return {"paper_id": paper_id, "deleted_chunks": count}

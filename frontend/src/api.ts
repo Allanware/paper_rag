@@ -37,18 +37,25 @@ export interface Project {
 export const query = (question: string, project?: string, topK = 15) =>
   api.post<QueryResult>("/query", { question, project, top_k: topK }).then((r) => r.data);
 
-export const uploadPdf = (file: File, project?: string) => {
+export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean }) => {
   const form = new FormData();
   form.append("file", file);
-  const params = project ? `?project=${project}` : "";
-  return api.post(`/papers${params}`, form).then((r) => r.data);
+  const params = new URLSearchParams();
+  if (opts?.core) params.set("core", "true");
+  else if (opts?.project) params.set("project", opts.project);
+  const qs = params.toString();
+  return api.post(`/papers${qs ? `?${qs}` : ""}`, form).then((r) => r.data);
 };
 
-export const addByDoi = (doi: string, project?: string) =>
-  api.post("/papers/doi", { doi, project }).then((r) => r.data);
+export const addByDoi = (doi: string, opts?: { project?: string; core?: boolean }) =>
+  api.post("/papers/doi", { doi, project: opts?.core ? undefined : opts?.project, core: opts?.core }).then((r) => r.data);
 
-export const listPapers = (project?: string) =>
-  api.get<PaperInfo[]>("/papers", { params: project ? { project } : {} }).then((r) => r.data);
+export const listPapers = (opts?: { project?: string; scope?: string }) => {
+  const params: Record<string, string> = {};
+  if (opts?.project) params.project = opts.project;
+  if (opts?.scope) params.scope = opts.scope;
+  return api.get<PaperInfo[]>("/papers", { params }).then((r) => r.data);
+};
 
 export const deletePaper = (paperId: string) =>
   api.delete(`/papers/${paperId}`).then((r) => r.data);

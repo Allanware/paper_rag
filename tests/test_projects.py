@@ -49,7 +49,7 @@ def test_get(tmp_path):
 def test_add_paper(tmp_path):
     pm = ProjectManager(tmp_path / "projects")
     pm.create("proj")
-    pm.add_paper("proj", "10.1234/test")
+    pm.add_paper("proj", {"doi": "10.1234/test", "title": "Test"})
     dois = pm.get_paper_dois("proj")
     assert dois == ["10.1234/test"]
 
@@ -57,15 +57,15 @@ def test_add_paper(tmp_path):
 def test_add_paper_deduplicates(tmp_path):
     pm = ProjectManager(tmp_path / "projects")
     pm.create("proj")
-    pm.add_paper("proj", "10.1234/test")
-    pm.add_paper("proj", "10.1234/test")
+    pm.add_paper("proj", {"doi": "10.1234/test", "title": "Test"})
+    pm.add_paper("proj", {"doi": "10.1234/test", "title": "Test"})
     assert len(pm.get_paper_dois("proj")) == 1
 
 
 def test_remove_paper(tmp_path):
     pm = ProjectManager(tmp_path / "projects")
     pm.create("proj")
-    pm.add_paper("proj", "10.1234/test")
+    pm.add_paper("proj", {"doi": "10.1234/test", "title": "Test"})
     pm.remove_paper("proj", "10.1234/test")
     assert pm.get_paper_dois("proj") == []
 
@@ -76,11 +76,22 @@ def test_get_paper_dois_empty(tmp_path):
     assert pm.get_paper_dois("proj") == []
 
 
+def test_get_papers_returns_full_entries(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
+    entry = {"doi": "10.1/a", "title": "Paper A", "year": 2024, "journal": "J1", "authors": ["Smith A"]}
+    pm.add_paper("proj", entry)
+    papers = pm.get_papers("proj")
+    assert len(papers) == 1
+    assert papers[0]["title"] == "Paper A"
+    assert papers[0]["doi"] == "10.1/a"
+
+
 def test_persistence(tmp_path):
     projects_dir = tmp_path / "projects"
     pm1 = ProjectManager(projects_dir)
     pm1.create("proj")
-    pm1.add_paper("proj", "10.1/a")
+    pm1.add_paper("proj", {"doi": "10.1/a", "title": "A"})
     pm2 = ProjectManager(projects_dir)
     assert len(pm2.list_all()) == 1
     assert pm2.get_paper_dois("proj") == ["10.1/a"]
@@ -90,8 +101,8 @@ def test_remove_paper_from_all(tmp_path):
     pm = ProjectManager(tmp_path / "projects")
     pm.create("proj1")
     pm.create("proj2")
-    pm.add_paper("proj1", "10.1/x")
-    pm.add_paper("proj2", "10.1/x")
+    pm.add_paper("proj1", {"doi": "10.1/x", "title": "X"})
+    pm.add_paper("proj2", {"doi": "10.1/x", "title": "X"})
     pm.remove_paper_from_all("10.1/x")
     assert pm.get_paper_dois("proj1") == []
     assert pm.get_paper_dois("proj2") == []

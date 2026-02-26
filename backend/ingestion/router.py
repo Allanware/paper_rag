@@ -8,7 +8,6 @@ from pathlib import Path
 from fastapi import APIRouter, File, Query, UploadFile
 
 import backend.config
-from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.chunker import chunk_sections
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
 from backend.ingestion.metadata import extract_doi, resolve_doi
@@ -21,36 +20,37 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/papers", tags=["papers"])
 
 
-def _append_to_catalog(catalog: PaperCatalog, result: dict) -> None:
-    """Append a successfully ingested paper to the catalog.
+def _build_project_paper(result: dict) -> dict | None:
+    """Build a project paper entry from an ingestion result.
 
-    Deduplicates by DOI. Skips papers with no DOI or zero chunks.
+    Returns None if the result has no DOI, zero chunks, or is a duplicate.
     """
     doi = result.get("doi")
     if not doi or result.get("chunks", 0) == 0 or result.get("duplicate"):
-        return
-
-    authors_abbreviated = []
-    for author in result.get("authors", []):
-        if "," in author:
-            parts = author.split(",", 1)
-            family = parts[0].strip()
-            given = parts[1].strip()
-            initials = "".join(w[0].upper() for w in given.split() if w)
-            authors_abbreviated.append(f"{family} {initials}")
-        else:
-            authors_abbreviated.append(author)
-
-    catalog.append({
+        return None
+    return {
         "doi": doi,
         "title": result.get("title", ""),
         "year": result.get("year", 0),
         "journal": result.get("journal", ""),
-        "authors": authors_abbreviated,
+        "authors": result.get("authors", []),
         "source": "manual",
-        "author_position": "n/a",
-        "pmid": "",
-    })
+    }
+
+
+def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
+    """Route a successfully ingested paper to the catalog or project papers.
+
+    If core=True, append to core_papers.json.
+    If project is set (and not core), append to project papers.json.
+    """
+    entry = _build_project_paper(result)
+    if not entry:
+        return
+    if core:
+        get_catalog().append(entry)
+    elif project:
+        get_project_manager().add_paper(project, entry)
 
 
 async def _ingest_pdf(
@@ -198,6 +198,7 @@ async def _ingest_pdf(
 async def upload_pdf(
     file: UploadFile = File(...),
     project: str | None = Query(None),
+    core: bool = Query(False),
     force: bool = Query(False),
 ):
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -205,9 +206,7 @@ async def upload_pdf(
     content = await file.read()
     dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
-    _append_to_catalog(get_catalog(), result)
-    if project and result.get("doi") and result.get("chunks", 0) > 0 and not result.get("duplicate"):
-        get_project_manager().add_paper(project, result["doi"])
+    _route_paper(result, project=project, core=core)
     return result
 
 
@@ -215,6 +214,7 @@ async def upload_pdf(
 async def add_by_doi(body: dict):
     doi_input = body.get("doi", "")
     project = body.get("project")
+    core = body.get("core", False)
     force = body.get("force", False)
     doi = extract_doi(doi_input)
     if not doi:
@@ -225,7 +225,5 @@ async def add_by_doi(body: dict):
         return {"error": "Could not fetch PDF from any open-access source. Please upload manually.", "doi": doi}
 
     result = await _ingest_pdf(pdf_path, project=project, doi=doi, force=force)
-    _append_to_catalog(get_catalog(), result)
-    if project and result.get("doi") and result.get("chunks", 0) > 0 and not result.get("duplicate"):
-        get_project_manager().add_paper(project, result["doi"])
+    _route_paper(result, project=project, core=core)
     return result

@@ -6,14 +6,20 @@ import { listPapers, deletePaper, type PaperInfo } from "../api";
 type SortKey = "paper_title" | "paper_year";
 type SortDir = "asc" | "desc";
 
-export default function PaperList({ project }: { project?: string }) {
+export default function PaperList({ scope }: { scope: string }) {
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
-  const load = () => listPapers(project).then(setPapers);
+  const load = () => {
+    const opts =
+      scope === "all" ? {} :
+      scope === "core" ? { scope: "core" } :
+      { project: scope };
+    listPapers(opts).then(setPapers);
+  };
 
-  useEffect(() => { load(); }, [project]);
+  useEffect(() => { load(); }, [scope]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {

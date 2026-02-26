@@ -1,16 +1,23 @@
 import { useState, useCallback } from "react";
 import { uploadPdf, addByDoi } from "../api";
+import { useProject } from "../contexts/ProjectContext";
+import ScopeSelector from "../components/ScopeSelector";
 
 export default function UploadPage() {
-  const [project, setProject] = useState("");
+  const { scope } = useProject();
   const [doi, setDoi] = useState("");
   const [status, setStatus] = useState("");
   const [dragging, setDragging] = useState(false);
 
+  const isCore = scope === "core" || scope === "all";
+  const uploadOpts = isCore
+    ? { core: true }
+    : { project: scope };
+
   const handleUpload = async (file: File) => {
     setStatus(`Uploading ${file.name}...`);
     try {
-      const res = await uploadPdf(file, project || undefined);
+      const res = await uploadPdf(file, uploadOpts);
       setStatus(`Uploaded "${res.title}" — ${res.chunks} chunks indexed.`);
     } catch (err: any) {
       setStatus(`Error: ${err.message}`);
@@ -22,7 +29,7 @@ export default function UploadPage() {
     if (!doi.trim()) return;
     setStatus("Fetching paper by DOI...");
     try {
-      const res = await addByDoi(doi, project || undefined);
+      const res = await addByDoi(doi, uploadOpts);
       if (res.error) {
         setStatus(`Error: ${res.error}`);
       } else {
@@ -40,20 +47,12 @@ export default function UploadPage() {
     if (files.length > 0 && files[0].type === "application/pdf") {
       handleUpload(files[0]);
     }
-  }, [project]);
+  }, [scope]);
 
   return (
     <div>
       <h1>Upload Papers</h1>
-      <div style={{ marginBottom: "1rem" }}>
-        <input
-          type="text"
-          value={project}
-          onChange={(e) => setProject(e.target.value)}
-          placeholder="Project name (optional)"
-          style={{ padding: "0.5rem", width: "300px" }}
-        />
-      </div>
+      <ScopeSelector showAll={false} />
 
       <div
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
