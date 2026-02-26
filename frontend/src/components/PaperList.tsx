@@ -23,12 +23,14 @@ function PaperTable({
   sortDir,
   toggleSort,
   onDelete,
+  showDelete = true,
 }: {
   papers: PaperInfo[];
   sortKey: SortKey;
   sortDir: SortDir;
   toggleSort: (key: SortKey) => void;
   onDelete: (id: string) => void;
+  showDelete?: boolean;
 }) {
   const arrow = (key: SortKey) =>
     sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -46,7 +48,7 @@ function PaperTable({
             Year{arrow("paper_year")}
           </th>
           <th style={{ padding: "0.5rem" }}>Chunks</th>
-          <th style={{ padding: "0.5rem" }}></th>
+          {showDelete && <th style={{ padding: "0.5rem" }}></th>}
         </tr>
       </thead>
       <tbody>
@@ -61,9 +63,11 @@ function PaperTable({
             <td style={{ padding: "0.5rem", fontSize: "0.9em", color: "#555" }}>{p.paper_journal}</td>
             <td style={{ padding: "0.5rem" }}>{p.paper_year}</td>
             <td style={{ padding: "0.5rem" }}>{p.chunk_count}</td>
-            <td style={{ padding: "0.5rem" }}>
-              <button onClick={() => onDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
-            </td>
+            {showDelete && (
+              <td style={{ padding: "0.5rem" }}>
+                <button onClick={() => onDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
+              </td>
+            )}
           </tr>
         ))}
       </tbody>
@@ -139,6 +143,17 @@ export default function PaperList({ scope }: { scope: string }) {
 
   if (papers.length === 0) return <p>No papers found.</p>;
 
+  // Delete rules:
+  // - "all" view: no delete buttons
+  // - "core" view: delete on core papers
+  // - project view: delete only on project-level papers (not core section)
+  const canDelete = (sectionName: string) => {
+    if (scope === "all") return false;
+    if (scope === "core") return true;
+    // Project view: only the project's own section
+    return sectionName === scope;
+  };
+
   // Single section: no headers needed
   if (sections.length === 1) {
     return (
@@ -148,6 +163,7 @@ export default function PaperList({ scope }: { scope: string }) {
         sortDir={sortDir}
         toggleSort={toggleSort}
         onDelete={handleDelete}
+        showDelete={canDelete(sections[0].name)}
       />
     );
   }
@@ -169,6 +185,7 @@ export default function PaperList({ scope }: { scope: string }) {
             sortDir={sortDir}
             toggleSort={toggleSort}
             onDelete={handleDelete}
+            showDelete={canDelete(section.name)}
           />
         </div>
       ))}

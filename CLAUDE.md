@@ -142,7 +142,10 @@ Layer 3 — Project Papers (data/projects/{name}/papers.json)
 `GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers).
 
 Upload routing: `core=true` → core_papers.json, `project=X` → project papers.json.
-Delete: removes from ChromaDB + ingestion log + core_papers.json + all project papers.
+Delete rules (scope-aware):
+- Core Library view: delete button on core papers (full delete: ChromaDB + ingestion log + core_papers.json + all project refs).
+- Project view: delete button only on project-level papers (not on core papers shown in that view).
+- All Papers view: no delete buttons (papers must be deleted from their owning scope).
 
 ### Ingestion pipeline
 
