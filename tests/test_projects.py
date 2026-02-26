@@ -1,32 +1,97 @@
+import json
+import pytest
 from backend.management.projects import ProjectManager
 
 
 def test_create_and_list(tmp_path):
-    pm = ProjectManager(tmp_path / "projects.json")
+    pm = ProjectManager(tmp_path / "projects")
     pm.create("flim-review", "Review of FLIM methods")
     projects = pm.list_all()
     assert len(projects) == 1
     assert projects[0]["name"] == "flim-review"
 
 
-def test_create_duplicate_raises(tmp_path):
-    pm = ProjectManager(tmp_path / "projects.json")
+def test_create_writes_config_and_papers(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
     pm.create("proj")
-    import pytest
+    config_path = tmp_path / "projects" / "proj" / "config.json"
+    papers_path = tmp_path / "projects" / "proj" / "papers.json"
+    assert config_path.exists()
+    assert papers_path.exists()
+    assert json.loads(papers_path.read_text()) == []
+
+
+def test_create_duplicate_raises(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
     with pytest.raises(ValueError, match="already exists"):
         pm.create("proj")
 
 
 def test_delete(tmp_path):
-    pm = ProjectManager(tmp_path / "projects.json")
+    pm = ProjectManager(tmp_path / "projects")
     pm.create("proj")
     pm.delete("proj")
     assert len(pm.list_all()) == 0
+    assert not (tmp_path / "projects" / "proj").exists()
+
+
+def test_get(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj", "desc")
+    result = pm.get("proj")
+    assert result is not None
+    assert result["name"] == "proj"
+    assert result["description"] == "desc"
+    assert pm.get("nonexistent") is None
+
+
+def test_add_paper(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
+    pm.add_paper("proj", "10.1234/test")
+    dois = pm.get_paper_dois("proj")
+    assert dois == ["10.1234/test"]
+
+
+def test_add_paper_deduplicates(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
+    pm.add_paper("proj", "10.1234/test")
+    pm.add_paper("proj", "10.1234/test")
+    assert len(pm.get_paper_dois("proj")) == 1
+
+
+def test_remove_paper(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
+    pm.add_paper("proj", "10.1234/test")
+    pm.remove_paper("proj", "10.1234/test")
+    assert pm.get_paper_dois("proj") == []
+
+
+def test_get_paper_dois_empty(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj")
+    assert pm.get_paper_dois("proj") == []
 
 
 def test_persistence(tmp_path):
-    path = tmp_path / "projects.json"
-    pm1 = ProjectManager(path)
+    projects_dir = tmp_path / "projects"
+    pm1 = ProjectManager(projects_dir)
     pm1.create("proj")
-    pm2 = ProjectManager(path)
+    pm1.add_paper("proj", "10.1/a")
+    pm2 = ProjectManager(projects_dir)
     assert len(pm2.list_all()) == 1
+    assert pm2.get_paper_dois("proj") == ["10.1/a"]
+
+
+def test_remove_paper_from_all(tmp_path):
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create("proj1")
+    pm.create("proj2")
+    pm.add_paper("proj1", "10.1/x")
+    pm.add_paper("proj2", "10.1/x")
+    pm.remove_paper_from_all("10.1/x")
+    assert pm.get_paper_dois("proj1") == []
+    assert pm.get_paper_dois("proj2") == []
