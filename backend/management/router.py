@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+import backend.config
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
 
 router = APIRouter(tags=["management"])
@@ -149,5 +150,11 @@ async def delete_paper(paper_id: str):
         log.delete(paper_doi)
         get_catalog().remove(paper_doi)
         pm.remove_paper_from_all(paper_doi)
+
+        # Remove PDF file from raw directory
+        doi_filename = paper_doi.replace("/", "_") + ".pdf"
+        pdf_path = backend.config.settings.raw_dir / doi_filename
+        if pdf_path.exists():
+            pdf_path.unlink()
 
     return {"paper_id": paper_id, "deleted_chunks": count}

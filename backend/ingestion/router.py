@@ -213,6 +213,8 @@ async def upload_pdf(
     if doi and dest.exists():
         doi_filename = doi.replace("/", "_") + ".pdf"
         doi_dest = dest.parent / doi_filename
+        if doi_dest.exists() and doi_dest != dest:
+            doi_dest.unlink()
         if not doi_dest.exists():
             dest.rename(doi_dest)
 
