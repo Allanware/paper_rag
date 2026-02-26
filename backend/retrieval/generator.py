@@ -39,7 +39,7 @@ def generate_answer(question: str, results: list[SearchResult]) -> str:
     client = settings.get_anthropic_client()
     resp = client.messages.create(
         model=settings.llm_model,
-        max_tokens=2048,
+        max_tokens=4096,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_msg}],
     )

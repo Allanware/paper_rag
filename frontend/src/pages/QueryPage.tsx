@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import Markdown from "react-markdown";
+import rehypeRaw from "rehype-raw";
 import { query, type QueryResult } from "../api";
 import { useProject } from "../contexts/ProjectContext";
 import ScopeSelector from "../components/ScopeSelector";
@@ -107,7 +108,7 @@ export default function QueryPage() {
 
       {result && (
         <div className="answer-block">
-          <Markdown>{result.answer}</Markdown>
+          <Markdown rehypePlugins={[rehypeRaw]}>{result.answer}</Markdown>
         </div>
       )}
     </div>

@@ -16,7 +16,7 @@ class QueryRequest(BaseModel):
     question: str
     project: str | None = None
     core_only: bool = False
-    top_k: int = 15
+    top_k: int = 10
 
 
 _REFS_HEADING_RE = re.compile(

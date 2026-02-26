@@ -36,34 +36,34 @@ function PaperTable({
     sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+    <table className="paper-table">
       <thead>
-        <tr style={{ borderBottom: "2px solid #ddd", textAlign: "left" }}>
-          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none" }} onClick={() => toggleSort("paper_title")}>
+        <tr>
+          <th className="sortable" onClick={() => toggleSort("paper_title")}>
             Title{arrow("paper_title")}
           </th>
-          <th style={{ padding: "0.5rem" }}>Authors</th>
-          <th style={{ padding: "0.5rem" }}>Journal</th>
-          <th style={{ padding: "0.5rem", cursor: "pointer", userSelect: "none", whiteSpace: "nowrap" }} onClick={() => toggleSort("paper_year")}>
+          <th>Authors</th>
+          <th>Journal</th>
+          <th className="sortable" onClick={() => toggleSort("paper_year")} style={{ whiteSpace: "nowrap" }}>
             Year{arrow("paper_year")}
           </th>
-          {showDelete && <th style={{ padding: "0.5rem" }}></th>}
+          {showDelete && <th></th>}
         </tr>
       </thead>
       <tbody>
         {papers.map((p) => (
-          <tr key={p.paper_id} style={{ borderBottom: "1px solid #eee" }}>
-            <td style={{ padding: "0.5rem" }}>
+          <tr key={p.paper_id}>
+            <td>
               <Markdown rehypePlugins={[rehypeRaw]} components={{ p: ({ children }) => <>{children}</> }}>
                 {p.paper_title}
               </Markdown>
             </td>
-            <td style={{ padding: "0.5rem" }}>{p.paper_authors}</td>
-            <td style={{ padding: "0.5rem", fontSize: "0.9em", color: "#555" }}>{p.paper_journal}</td>
-            <td style={{ padding: "0.5rem", whiteSpace: "nowrap" }}>{p.paper_year}</td>
+            <td className="col-authors">{p.paper_authors}</td>
+            <td className="col-journal">{p.paper_journal}</td>
+            <td className="col-year">{p.paper_year}</td>
             {showDelete && (
-              <td style={{ padding: "0.5rem" }}>
-                <button onClick={() => onDelete(p.paper_id)} style={{ color: "red", background: "none", border: "none", cursor: "pointer" }}>Delete</button>
+              <td>
+                <button className="btn-danger" onClick={() => onDelete(p.paper_id)}>Delete</button>
               </td>
             )}
           </tr>
@@ -139,7 +139,7 @@ export default function PaperList({ scope }: { scope: string }) {
     return ordered;
   }, [papers, sortKey, sortDir, scope]);
 
-  if (papers.length === 0) return <p>No papers found.</p>;
+  if (papers.length === 0) return <p className="empty-state">No papers found.</p>;
 
   // Delete rules:
   // - "all" view: no delete buttons
@@ -152,8 +152,8 @@ export default function PaperList({ scope }: { scope: string }) {
     return sectionName === scope;
   };
 
-  // Single section: no headers needed
-  if (sections.length === 1) {
+  // Single section in core view: no headers needed
+  if (sections.length === 1 && scope === "core") {
     return (
       <PaperTable
         papers={sections[0].papers}
@@ -171,9 +171,9 @@ export default function PaperList({ scope }: { scope: string }) {
     <div>
       {sections.map((section) => (
         <div key={section.name} style={{ marginBottom: "2rem" }}>
-          <h3 style={{ borderBottom: "1px solid #ccc", paddingBottom: "0.3rem", marginBottom: "0.5rem" }}>
+          <h3 className="section-header">
             {section.name}
-            <span style={{ fontSize: "0.8rem", fontWeight: "normal", color: "#888", marginLeft: "0.5rem" }}>
+            <span className="count">
               ({section.papers.length})
             </span>
           </h3>
