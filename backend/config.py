@@ -15,8 +15,6 @@ class Settings(BaseSettings):
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = Path("./data")
     crossref_email: str = ""
-    rcs_relevance_threshold: int = 3
-    rcs_max_chunks_per_paper: int = 3
     max_feedback_rounds: int = 1
     feedback_top_k: int = 5
     parse_timeout: int = 120

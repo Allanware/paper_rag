@@ -1,0 +1,90 @@
+# Backend
+
+FastAPI application serving the RAG API, Telegram bot, and (in production) the frontend static build.
+
+## Structure
+
+```
+main.py              # FastAPI app, CORS, Telegram bot lifespan, serves frontend/dist/
+config.py            # Settings from .env (pydantic-settings)
+models.py            # Dataclasses: Paper, ChunkMetadata, SearchResult, etc.
+ingestion/           # PDF parsing, chunking, embedding, storage (see ingestion/CLAUDE.md)
+retrieval/           # 5-stage query pipeline (see retrieval/CLAUDE.md)
+management/          # Project/paper CRUD (see management/CLAUDE.md)
+telegram/            # Telegram bot (see telegram/CLAUDE.md)
+```
+
+## Conventions
+
+- Python 3.12+, managed with `uv`
+- `from __future__ import annotations` in all modules
+- Dataclasses (not Pydantic models) for domain objects in `models.py`
+- Pydantic `BaseSettings` only for configuration (`config.py`)
+- FastAPI routers in each subpackage's `router.py`
+- Singleton services via `ingestion/dependencies.py` (lazy init: embedder, store, BM25, reranker, ingestion log, catalog, project manager)
+- `AuthenticationError` is always re-raised (never silently caught)
+
+## Configuration
+
+All settings via `.env` (loaded by pydantic-settings in `config.py`):
+
+| Variable | Purpose |
+|----------|---------|
+| `ANTHROPIC_API_KEY` | Direct Anthropic API key |
+| `ANTHROPIC_AUTH_TOKEN` | Bearer token (proxy auth, takes precedence if `base_url` set) |
+| `ANTHROPIC_BASE_URL` | Custom API endpoint (proxy) |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token |
+| `TELEGRAM_ALLOWED_USER_IDS` | JSON list of allowed Telegram user IDs |
+| `LLM_MODEL` | Model name (default: `claude-sonnet-4-6`) |
+| `EMBEDDING_MODEL` | Embedding model (default: `BAAI/bge-m3`) |
+| `RERANKER_MODEL` | Reranker model (default: `BAAI/bge-reranker-v2-m3`) |
+| `CROSSREF_EMAIL` | Email for Crossref API polite pool |
+| `MAX_FEEDBACK_ROUNDS` | Self-feedback loop iterations (default: `1`, `0` to disable) |
+| `FEEDBACK_TOP_K` | Chunks retrieved per gap query in feedback (default: `5`) |
+
+`get_anthropic_client()` handles both direct API key and proxy auth token. If `base_url` is set, it uses `auth_token`; otherwise falls back to `api_key`.
+
+## Data directory layout
+
+```
+data/
+  core_papers.json     # Core papers (discovered + manually added with core=true)
+  ingestion_log.json   # Per-DOI ingestion outcomes (success/failed/partial)
+  bm25_index.json      # BM25 lexical search index
+  chroma/              # ChromaDB vector store
+  raw/                 # PDF cache (all papers, named {doi}.pdf; deleted on paper removal)
+    backbone/          # Downloaded PDFs (backbone papers)
+  projects/
+    {name}/
+      config.json      # Project metadata (name, description, created_date)
+      papers.json      # Project-specific paper entries (full metadata, not just DOIs)
+```
+
+## Paper metadata tracking (3 layers)
+
+```
+Layer 1 — Core Paper Catalog (data/core_papers.json)
+  "What core papers does the lab track?"
+  Written by: discovery scripts (bulk_ingest.py), manual upload with core=true
+  Read by: GET /papers endpoint, bulk_ingest.py
+  Deleted from: DELETE /papers/{id} endpoint
+
+Layer 2 — Ingestion Log (data/ingestion_log.json)
+  "Was this paper successfully ingested?"
+  Written by: _ingest_pdf() on every ingestion attempt
+  Read by: GET /papers (filters to only successfully ingested), duplicate detection
+
+Layer 3 — Project Papers (data/projects/{name}/papers.json)
+  "What extra papers belong to this project?"
+  Core papers are visible to ALL projects (query scope inclusion)
+  Only project-specific uploads are stored here (full metadata entries)
+  Written by: manual upload without core=true (when project is selected)
+```
+
+`GET /papers` returns all ingested papers (core + all projects), each with a `group` field ("Core Library" or project name).
+`GET /papers?scope=core` returns ingested core papers only.
+`GET /papers?project=X` returns: (ingested core papers) UNION (ingested project-specific papers).
+
+Upload routing: `core=true` → core_papers.json, `project=X` → project papers.json.
+Duplicate detection: if DOI already exists in ingestion log, upload is rejected and the uploaded PDF is cleaned up from `data/raw/`.
+Uploaded PDFs are renamed to `{doi}.pdf` (slashes replaced with underscores).

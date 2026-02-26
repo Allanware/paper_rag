@@ -62,16 +62,6 @@ class SearchResult:
     score: float
 
 
-@dataclass
-class ContextualSummary:
-    """Deprecated: previously used by the RCS stage, now removed from the pipeline."""
-    citation_key: str
-    section_path: str
-    summary: str
-    relevance_score: int
-    paper_title: str
-    paper_id: str
-
 
 @dataclass
 class QueryResponse:

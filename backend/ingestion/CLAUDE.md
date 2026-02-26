@@ -1,0 +1,39 @@
+# Ingestion
+
+PDF parsing, chunking, embedding, and storage pipeline.
+
+## Pipeline
+
+```
+PDF/DOI
+  → parser.py: Docling parse → structured sections (hierarchy, tables, figures)
+  → metadata.py: DOI regex extraction + Crossref API → authors, year, journal
+  → chunker.py: sentence-aware chunking (1000 chars max, 200 char overlap)
+  → embedder.py: BAAI/bge-m3 (SentenceTransformer) → 1024-dim vectors
+  → store.py: ChromaDB upsert + bm25_index.py update
+  → ingestion_log.py: record outcome (DOI keys always lowercased)
+```
+
+## Files
+
+| File | Responsibility |
+|------|---------------|
+| `parser.py` | Docling PDF parsing: section tree, tables→markdown, figure captions. Timeout: 120s. |
+| `chunker.py` | Merges small sections (<50 chars), splits large ones (>1000 chars) with sentence-aware splitting + 200-char overlap. Tables and figure captions are never split or merged. |
+| `embedder.py` | SentenceTransformer wrapper for BAAI/bge-m3. Exposes `embed()` and `dimension` property. |
+| `bm25_index.py` | BM25 lexical index with JSON persistence (`data/bm25_index.json`). |
+| `reranker.py` | Cross-encoder reranker (BAAI/bge-reranker-v2-m3). Scores (query, chunk) pairs. |
+| `store.py` | ChromaDB vector store + hybrid RRF retrieval (combines dense + BM25 results). |
+| `metadata.py` | DOI regex extraction from text + Crossref API resolution. Titles are whitespace-normalized (handles inline HTML like `<i>`). |
+| `ingestion_log.py` | Per-DOI ingestion state tracking (success/failed/partial). |
+| `pdf_fetcher.py` | Multi-source PDF fetcher: tries Unpaywall, Semantic Scholar, PMC in order. |
+| `catalog.py` | PaperCatalog: manages `data/core_papers.json` (core papers with `core=true`). |
+| `dependencies.py` | Singleton DI container: lazy-inits embedder, store, BM25, reranker, ingestion log, catalog, project manager. |
+| `router.py` | API routes: `POST /papers` (upload PDF), `POST /papers/doi` (fetch by DOI + ingest). |
+
+## Key details
+
+- Each chunk stores metadata in ChromaDB: `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, `chunk_type` ("text", "table", "figure_caption").
+- Chunk IDs follow the pattern `{paper_id}::chunk{index}`.
+- Duplicate detection: if DOI exists in ingestion log, upload is rejected.
+- Uploaded PDFs renamed to `{doi}.pdf` (slashes → underscores), stored in `data/raw/`.
