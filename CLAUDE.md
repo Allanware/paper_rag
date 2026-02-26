@@ -170,7 +170,18 @@ Upload page shows progress timer, colored status banners (success/error/warning/
 
 ### Telegram bot
 
-Runs inside FastAPI lifespan (initialized with retry logic: 5 attempts, 3s intervals). Supports per-user project scoping. Messages >4096 chars are split automatically.
+Runs inside FastAPI lifespan (initialized with retry logic: 5 attempts, 3s intervals). Messages >4096 chars are split automatically.
+
+| Command | Action |
+|---------|--------|
+| *(any text)* | Query the vault (scoped to current project if set) |
+| `/p` | Show current project scope |
+| `/p <name>` | Set project scope for queries and `/add` |
+| `/p all` | Clear scope (query all papers) |
+| `/add <doi> [core\|project]` | Add paper by DOI (uses multi-source PDF fetcher, respects `/p` scope) |
+| `/create <name> [desc]` | Create a project |
+| `/list` | List all projects |
+| `/help` | Show available commands |
 
 ## Configuration
 
