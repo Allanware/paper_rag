@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     rcs_max_chunks_per_paper: int = 3
     max_feedback_rounds: int = 1
     feedback_top_k: int = 5
+    parse_timeout: int = 120
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 
@@ -37,6 +38,18 @@ class Settings(BaseSettings):
     @property
     def projects_path(self) -> Path:
         return self.data_dir / "projects.json"
+
+    @property
+    def core_papers_path(self) -> Path:
+        return self.data_dir / "core_papers.json"
+
+    @property
+    def projects_dir(self) -> Path:
+        return self.data_dir / "projects"
+
+    @property
+    def ingestion_log_path(self) -> Path:
+        return self.data_dir / "ingestion_log.json"
 
     def get_anthropic_client(self) -> anthropic.Anthropic:
         kwargs: dict = {}
