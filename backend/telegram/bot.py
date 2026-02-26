@@ -11,7 +11,7 @@ from telegram.ext import (
 
 import backend.config
 from backend.ingestion.metadata import extract_doi, resolve_doi
-from backend.management.projects import ProjectManager
+from backend.ingestion.dependencies import get_project_manager
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ async def _scope(update: Update, context: ContextTypes.DEFAULT_TYPE):
         _user_scopes.pop(user_id, None)
         await update.message.reply_text("Scope cleared. Querying all papers.")
     else:
-        pm = ProjectManager(backend.config.settings.projects_path)
+        pm = get_project_manager()
         if pm.get(name) is None:
             await update.message.reply_text(f"Project '{name}' not found.")
             return
@@ -90,7 +90,7 @@ async def _create_project(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     name = args[0]
     description = " ".join(args[1:])
-    pm = ProjectManager(backend.config.settings.projects_path)
+    pm = get_project_manager()
     try:
         pm.create(name, description)
         await update.message.reply_text(f"Project '{name}' created.")
@@ -99,7 +99,7 @@ async def _create_project(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def _list_projects(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    pm = ProjectManager(backend.config.settings.projects_path)
+    pm = get_project_manager()
     projects = pm.list_all()
     if not projects:
         await update.message.reply_text("No projects yet. Use /create <name> to create one.")
@@ -123,7 +123,7 @@ async def _add_paper(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Auto-create "general" project if needed
     if project == "general":
-        pm = ProjectManager(backend.config.settings.projects_path)
+        pm = get_project_manager()
         if pm.get("general") is None:
             pm.create("general", "Default collection")
 
