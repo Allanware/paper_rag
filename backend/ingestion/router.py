@@ -206,17 +206,22 @@ async def upload_pdf(
     content = await file.read()
     dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
-    _route_paper(result, project=project, core=core)
 
-    # Rename PDF to DOI-based filename for consistency
-    doi = result.get("doi")
-    if doi and dest.exists():
-        doi_filename = doi.replace("/", "_") + ".pdf"
-        doi_dest = dest.parent / doi_filename
-        if doi_dest.exists() and doi_dest != dest:
-            doi_dest.unlink()
-        if not doi_dest.exists():
-            dest.rename(doi_dest)
+    if result.get("duplicate"):
+        # Clean up the uploaded file — paper already exists
+        if dest.exists():
+            dest.unlink()
+    else:
+        _route_paper(result, project=project, core=core)
+        # Rename PDF to DOI-based filename for consistency
+        doi = result.get("doi")
+        if doi and dest.exists():
+            doi_filename = doi.replace("/", "_") + ".pdf"
+            doi_dest = dest.parent / doi_filename
+            if doi_dest.exists() and doi_dest != dest:
+                doi_dest.unlink()
+            if not doi_dest.exists():
+                dest.rename(doi_dest)
 
     return result
 
