@@ -6,7 +6,9 @@ import ScopeSelector from "../components/ScopeSelector";
 type StatusType = "loading" | "success" | "warning" | "error" | "";
 
 export default function UploadPage() {
-  const { scope } = useProject();
+  const { scope, setScope } = useProject();
+  // Upload doesn't support "all" — default to core
+  if (scope === "all") setScope("core");
   const [doi, setDoi] = useState("");
   const [status, setStatus] = useState("");
   const [statusType, setStatusType] = useState<StatusType>("");
