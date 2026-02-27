@@ -38,8 +38,11 @@ export default function UploadPage() {
 
   const showResult = (res: any, label: string) => {
     if (res.duplicate) {
-      setStatus(`"${res.title}" is already in the library.`);
+      setStatus(res.message || `"${res.title}" is already in the library.`);
       setStatusType("warning");
+    } else if (res.shared || res.moved_to_core) {
+      setStatus(res.message || `"${res.title}" has been updated.`);
+      setStatusType("success");
     } else {
       setStatus(`${label} "${res.title}" — ${res.chunks} chunks indexed.`);
       setStatusType("success");
@@ -53,7 +56,12 @@ export default function UploadPage() {
       setStatusType("loading");
       try {
         const res = await uploadPdf(file, uploadOpts);
-        showResult(res, "Uploaded");
+        if (res.error) {
+          setStatus(`Error: ${res.error}`);
+          setStatusType("error");
+        } else {
+          showResult(res, "Uploaded");
+        }
       } catch (err: any) {
         setStatus(`Error: ${err.message}`);
         setStatusType("error");
@@ -94,24 +102,17 @@ export default function UploadPage() {
 
   return (
     <div>
-      <h1>Upload Papers</h1>
+      <h1 className="page-title">Upload Papers</h1>
       <ScopeSelector showAll={false} />
 
       <div
+        className={`drop-zone${dragging ? " dragging" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        style={{
-          border: `2px dashed ${dragging ? "#007bff" : "#ccc"}`,
-          borderRadius: "8px",
-          padding: "2rem",
-          textAlign: "center",
-          marginBottom: "1.5rem",
-          backgroundColor: dragging ? "#f0f7ff" : "transparent",
-        }}
       >
         <p>Drag & drop a PDF here</p>
-        <p style={{ color: "#666", fontSize: "0.9rem" }}>or</p>
+        <p className="drop-hint">or</p>
         <input
           type="file"
           accept=".pdf"
@@ -122,45 +123,31 @@ export default function UploadPage() {
         />
       </div>
 
-      <h2>Add by DOI</h2>
-      <form onSubmit={handleDoi} style={{ display: "flex", gap: "0.5rem" }}>
+      <h2 className="page-subtitle">Add by DOI</h2>
+      <form onSubmit={handleDoi} className="doi-form">
         <input
           type="text"
           value={doi}
           onChange={(e) => setDoi(e.target.value)}
           placeholder="https://doi.org/10.1234/..."
-          style={{ padding: "0.5rem", flex: 1 }}
           disabled={loading}
         />
-        <button type="submit" style={{ padding: "0.5rem 1rem" }} disabled={loading}>
+        <button type="submit" className="btn btn-primary" disabled={loading}>
           {loading ? "Processing..." : "Add"}
         </button>
       </form>
 
       {status && (
-        <div style={{
-          marginTop: "1rem",
-          padding: "0.75rem 1rem",
-          borderRadius: "6px",
-          backgroundColor:
-            statusType === "error" ? "#fef2f2" :
-            statusType === "success" ? "#f0fdf4" :
-            statusType === "warning" ? "#fffbeb" : "#f0f7ff",
-          borderLeft: `4px solid ${
-            statusType === "error" ? "#ef4444" :
-            statusType === "success" ? "#22c55e" :
-            statusType === "warning" ? "#f59e0b" : "#3b82f6"
-          }`,
-        }}>
-          <p style={{ margin: 0 }}>
+        <div className={`status-banner ${statusType}`}>
+          <p>
             {statusType === "loading" && <span style={{ marginRight: "0.5rem" }}>&#9203;</span>}
             {status}
             {statusType === "loading" && elapsed > 0 && (
-              <span style={{ color: "#888", marginLeft: "0.5rem" }}>({elapsed}s)</span>
+              <span className="timer">({elapsed}s)</span>
             )}
           </p>
           {warnings.map((w, i) => (
-            <p key={i} style={{ margin: "0.25rem 0 0", fontSize: "0.85rem", color: "#92400e" }}>
+            <p key={i} className="warning-line">
               Warning: {w}
             </p>
           ))}

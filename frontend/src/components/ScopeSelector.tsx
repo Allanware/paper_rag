@@ -1,23 +1,6 @@
 import { useState } from "react";
 import { useProject } from "../contexts/ProjectContext";
 
-const chipBase: React.CSSProperties = {
-  padding: "0.35rem 0.75rem",
-  borderRadius: "999px",
-  border: "1px solid #ccc",
-  cursor: "pointer",
-  fontSize: "0.85rem",
-  background: "#fff",
-  color: "#333",
-  whiteSpace: "nowrap",
-};
-
-const chipActive: React.CSSProperties = {
-  ...chipBase,
-  background: "#007bff",
-  color: "#fff",
-  borderColor: "#007bff",
-};
 
 interface Props {
   /** Show "All Papers" chip (Library & Query use it, Upload does not) */
@@ -40,19 +23,19 @@ export default function ScopeSelector({ showAll = true }: Props) {
   };
 
   return (
-    <div style={{ marginBottom: "1rem" }}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", alignItems: "center" }}>
+    <div className="scope-bar">
+      <div className="scope-chips">
         {showAll && (
           <button
             onClick={() => setScope("all")}
-            style={scope === "all" ? chipActive : chipBase}
+            className={`chip${scope === "all" ? " active" : ""}`}
           >
             All Papers
           </button>
         )}
         <button
           onClick={() => setScope("core")}
-          style={scope === "core" ? chipActive : chipBase}
+          className={`chip${scope === "core" ? " active" : ""}`}
         >
           Core Library
         </button>
@@ -60,12 +43,12 @@ export default function ScopeSelector({ showAll = true }: Props) {
           <button
             key={p.name}
             onClick={() => setScope(p.name)}
-            style={scope === p.name ? chipActive : chipBase}
+            className={`chip${scope === p.name ? " active" : ""}`}
           >
             {p.name}
             <span
+              className="chip-delete"
               onClick={(e) => { e.stopPropagation(); handleDeleteProject(p.name); }}
-              style={{ marginLeft: "0.4rem", opacity: 0.7, fontWeight: "bold" }}
               title={`Delete ${p.name}`}
             >
               x
@@ -73,19 +56,18 @@ export default function ScopeSelector({ showAll = true }: Props) {
           </button>
         ))}
         {!creating && (
-          <button onClick={() => setCreating(true)} style={{ ...chipBase, borderStyle: "dashed" }}>
+          <button onClick={() => setCreating(true)} className="chip chip-new">
             + New
           </button>
         )}
       </div>
       {creating && (
-        <form onSubmit={handleCreate} style={{ display: "flex", gap: "0.4rem", marginTop: "0.5rem", alignItems: "center" }}>
+        <form onSubmit={handleCreate} className="scope-create-form">
           <input
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Project name"
-            style={{ padding: "0.3rem 0.5rem", fontSize: "0.85rem" }}
             autoFocus
           />
           <input
@@ -93,10 +75,9 @@ export default function ScopeSelector({ showAll = true }: Props) {
             value={newDesc}
             onChange={(e) => setNewDesc(e.target.value)}
             placeholder="Description (optional)"
-            style={{ padding: "0.3rem 0.5rem", fontSize: "0.85rem" }}
           />
-          <button type="submit" style={{ padding: "0.3rem 0.6rem", fontSize: "0.85rem" }}>Create</button>
-          <button type="button" onClick={() => { setCreating(false); setNewName(""); setNewDesc(""); }} style={{ padding: "0.3rem 0.6rem", fontSize: "0.85rem" }}>Cancel</button>
+          <button type="submit" className="btn btn-primary">Create</button>
+          <button type="button" className="btn btn-secondary" onClick={() => { setCreating(false); setNewName(""); setNewDesc(""); }}>Cancel</button>
         </form>
       )}
     </div>

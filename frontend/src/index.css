@@ -737,6 +737,51 @@ button {
   font-weight: 550;
 }
 
+/* ── Footnotes ──────────────────────────────────────────────────── */
+html {
+  scroll-behavior: smooth;
+}
+
+.footnote-link {
+  color: var(--accent-600);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.footnote-link:hover {
+  color: var(--accent-700);
+  text-decoration: underline;
+}
+
+.footnote-section {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1.5px solid var(--gray-200);
+}
+
+.footnote-section h2 {
+  font-size: 1.1rem;
+  margin-bottom: 0.75rem;
+}
+
+.footnote-ref {
+  padding: 0.35rem 0;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  scroll-margin-top: 1rem;
+}
+
+.footnote-num {
+  color: var(--accent-600);
+  font-weight: 600;
+  margin-right: 0.25rem;
+}
+
+.relevance-score {
+  color: var(--gray-400);
+  font-size: 0.85em;
+}
+
 /* ── Error Message ───────────────────────────────────────────────── */
 .error-message {
   color: var(--color-error);

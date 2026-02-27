@@ -12,7 +12,7 @@ export default function LibraryPage() {
 
   return (
     <div>
-      <h2>{label}</h2>
+      <h1 className="page-title">{label}</h1>
       <ScopeSelector />
       <PaperList scope={scope} />
     </div>
