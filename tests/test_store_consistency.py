@@ -1,4 +1,3 @@
-import json
 import logging
 from unittest.mock import MagicMock
 
@@ -6,7 +5,7 @@ import pytest
 
 from backend.ingestion.bm25_index import BM25Index
 from backend.ingestion.store import DocumentStore
-from backend.models import ChunkMetadata
+from backend.models import CORE_MARKER, ChunkMetadata
 
 
 def _make_meta(paper_id: str, idx: int, doi: str = "") -> ChunkMetadata:
@@ -18,7 +17,7 @@ def _make_meta(paper_id: str, idx: int, doi: str = "") -> ChunkMetadata:
         section_path="Methods",
         chunk_type="text",
         chunk_index=idx,
-        projects=json.dumps([]),
+        projects=[CORE_MARKER],
         paper_doi=doi,
     )
 

@@ -1,8 +1,5 @@
-import json
-from dataclasses import asdict
-
 from backend.ingestion.store import DocumentStore
-from backend.models import ChunkMetadata
+from backend.models import CORE_MARKER, ChunkMetadata
 
 
 def _make_meta(paper_id: str, idx: int, projects: list[str] | None = None) -> ChunkMetadata:
@@ -14,7 +11,7 @@ def _make_meta(paper_id: str, idx: int, projects: list[str] | None = None) -> Ch
         section_path="Methods",
         chunk_type="text",
         chunk_index=idx,
-        projects=json.dumps(projects or []),
+        projects=projects if projects is not None else [CORE_MARKER],
     )
 
 
@@ -82,3 +79,74 @@ def test_list_papers(tmp_path):
     assert len(papers) == 2
     p1 = next(p for p in papers if p["paper_id"] == "p1")
     assert p1["chunk_count"] == 2
+
+
+def test_search_multi_project_paper(tmp_path):
+    """A paper shared across projects X and Y should appear in searches for either."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["multi-project paper about FLIM", "core paper about imaging"],
+        [
+            _make_meta("p1", 0, ["project-x", "project-y"]),
+            _make_meta("p2", 0),  # core
+        ],
+    )
+    results_x = store.search("FLIM imaging", top_k=5, project="project-x")
+    results_y = store.search("FLIM imaging", top_k=5, project="project-y")
+    ids_x = {r.metadata["paper_id"] for r in results_x}
+    ids_y = {r.metadata["paper_id"] for r in results_y}
+    assert "p1" in ids_x, "multi-project paper should appear in project-x"
+    assert "p1" in ids_y, "multi-project paper should appear in project-y"
+    assert "p2" in ids_x, "core paper should appear in project-x"
+    assert "p2" in ids_y, "core paper should appear in project-y"
+
+
+def test_add_project_to_paper(tmp_path):
+    """add_project_to_paper should update chunk metadata without re-ingestion."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["chunk about FLIM"],
+        [_make_meta("p1", 0, ["project-y"])],
+    )
+    updated = store.add_project_to_paper("p1", "project-x")
+    assert updated == 1
+    # Verify paper is now in both projects
+    results = store.search("FLIM", top_k=5, project="project-x")
+    assert any(r.metadata["paper_id"] == "p1" for r in results)
+    results = store.search("FLIM", top_k=5, project="project-y")
+    assert any(r.metadata["paper_id"] == "p1" for r in results)
+
+
+def test_move_paper_to_core(tmp_path):
+    """move_paper_to_core should replace project associations with core marker."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["chunk about FLIM"],
+        [_make_meta("p1", 0, ["project-y"])],
+    )
+    updated = store.move_paper_to_core("p1")
+    assert updated == 1
+    # Paper should now be visible in core-only search
+    results = store.search("FLIM", top_k=5, core_only=True)
+    assert any(r.metadata["paper_id"] == "p1" for r in results)
+    # And no longer in project-y-only results (since it's now core)
+    results_proj = store.search("FLIM", top_k=5, project="project-y")
+    ids = {r.metadata["paper_id"] for r in results_proj}
+    assert "p1" in ids, "core papers are visible from project scope"
+
+
+def test_find_paper_by_doi_returns_projects(tmp_path):
+    """find_paper_by_doi should include the projects list."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["chunk about FLIM"],
+        [_make_meta("p1", 0, ["project-x"])],
+    )
+    # Need to set paper_doi on the metadata
+    meta = _make_meta("p2", 0)
+    meta.paper_doi = "10.1234/test"
+    store.add_chunks(["another chunk"], [meta])
+    result = store.find_paper_by_doi("10.1234/test")
+    assert result is not None
+    assert "projects" in result
+    assert CORE_MARKER in result["projects"]
