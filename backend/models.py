@@ -3,6 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+# Sentinel value stored in ChunkMetadata.projects for core-library papers.
+# ChromaDB forbids empty arrays in metadata, so we use this marker instead.
+CORE_MARKER = "__core__"
+
 
 @dataclass
 class Paper:
@@ -42,7 +46,7 @@ class ChunkMetadata:
     section_path: str  # "Methods > Cell Culture"
     chunk_type: str  # "text" | "table" | "figure_caption"
     chunk_index: int
-    projects: str  # JSON-encoded list for ChromaDB
+    projects: list[str]  # native list for ChromaDB; ["__core__"] for core papers
     paper_doi: str = ""  # DOI for unique identification
     paper_journal: str = ""  # journal name
     created_at: str = field(

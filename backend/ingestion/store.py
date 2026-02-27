@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import asdict
 from pathlib import Path
@@ -9,7 +8,7 @@ from typing import TYPE_CHECKING
 import chromadb
 
 from backend.ingestion.embedder import Embedder
-from backend.models import ChunkMetadata, SearchResult
+from backend.models import CORE_MARKER, ChunkMetadata, SearchResult
 
 if TYPE_CHECKING:
     from backend.ingestion.bm25_index import BM25Index
@@ -80,12 +79,12 @@ class DocumentStore:
 
         where_filter = None
         if core_only:
-            where_filter = {"projects": {"$eq": "[]"}}
+            where_filter = {"projects": {"$contains": CORE_MARKER}}
         elif project:
             # Project scope = core papers + project papers
             where_filter = {"$or": [
-                {"projects": {"$eq": "[]"}},
-                {"projects": {"$eq": json.dumps([project])}},
+                {"projects": {"$contains": CORE_MARKER}},
+                {"projects": {"$contains": project}},
             ]}
 
         embedding = self._embed([query])
@@ -138,14 +137,11 @@ class DocumentStore:
         for doc_id, rrf_score in fused[:top_k]:
             if doc_id in vec_lookup:
                 text, meta = vec_lookup[doc_id]
-                if core_only and meta.get("projects", "[]") != "[]":
+                projs = meta.get("projects", [])
+                if core_only and CORE_MARKER not in projs:
                     continue
-                if project:
-                    projs_raw = meta.get("projects", "[]")
-                    # Project scope: allow core papers and project papers
-                    projs_list = json.loads(projs_raw) if projs_raw else []
-                    if projs_list and project not in projs_list:
-                        continue
+                if project and CORE_MARKER not in projs and project not in projs:
+                    continue
                 out.append(SearchResult(text=text, metadata=meta, score=rrf_score))
         return out
 
@@ -153,7 +149,7 @@ class DocumentStore:
         try:
             result = self._collection.get(ids=[chunk_id], include=["metadatas"])
             if result["metadatas"]:
-                return result["metadatas"][0].get("projects", "[]") == "[]"
+                return CORE_MARKER in result["metadatas"][0].get("projects", [])
         except Exception:
             pass
         return False
@@ -162,8 +158,7 @@ class DocumentStore:
         try:
             result = self._collection.get(ids=[chunk_id], include=["metadatas"])
             if result["metadatas"]:
-                projs = json.loads(result["metadatas"][0].get("projects", "[]"))
-                return project in projs
+                return project in result["metadatas"][0].get("projects", [])
         except Exception:
             pass
         return False
@@ -185,11 +180,60 @@ class DocumentStore:
                     "paper_authors": meta["paper_authors"],
                     "paper_year": meta["paper_year"],
                     "paper_doi": meta.get("paper_doi", ""),
+                    "projects": meta.get("projects", []),
                     "chunk_count": len(results["ids"]),
                 }
         except Exception as e:
             logger.warning("find_paper_by_doi query failed for %s: %s", doi, e)
         return None
+
+    def add_project_to_paper(self, paper_id: str, project: str) -> int:
+        """Add a project to all chunks of a paper. Returns number of updated chunks."""
+        results = self._collection.get(
+            where={"paper_id": paper_id},
+            include=["metadatas"],
+        )
+        if not results["ids"]:
+            return 0
+        update_ids = []
+        update_metas = []
+        for chunk_id, meta in zip(results["ids"], results["metadatas"]):
+            projects = meta.get("projects", [])
+            if project not in projects:
+                new_meta = dict(meta)
+                new_meta["projects"] = projects + [project]
+                update_ids.append(chunk_id)
+                update_metas.append(new_meta)
+        if update_ids:
+            for i in range(0, len(update_ids), 500):
+                self._collection.update(
+                    ids=update_ids[i:i + 500],
+                    metadatas=update_metas[i:i + 500],
+                )
+        return len(update_ids)
+
+    def move_paper_to_core(self, paper_id: str) -> int:
+        """Replace all project associations with core marker. Returns number of updated chunks."""
+        results = self._collection.get(
+            where={"paper_id": paper_id},
+            include=["metadatas"],
+        )
+        if not results["ids"]:
+            return 0
+        update_ids = []
+        update_metas = []
+        for chunk_id, meta in zip(results["ids"], results["metadatas"]):
+            new_meta = dict(meta)
+            new_meta["projects"] = [CORE_MARKER]
+            update_ids.append(chunk_id)
+            update_metas.append(new_meta)
+        if update_ids:
+            for i in range(0, len(update_ids), 500):
+                self._collection.update(
+                    ids=update_ids[i:i + 500],
+                    metadatas=update_metas[i:i + 500],
+                )
+        return len(update_ids)
 
     def list_papers(self) -> list[dict]:
         all_meta = self._collection.get(include=["metadatas"])["metadatas"]

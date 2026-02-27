@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from pathlib import Path
@@ -11,9 +10,9 @@ import backend.config
 from backend.ingestion.chunker import chunk_sections
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
 from backend.ingestion.metadata import extract_doi, resolve_doi
-from backend.ingestion.parser import parse_pdf
+from backend.ingestion.parser import extract_doi_from_raw_pdf, parse_pdf
 from backend.ingestion.pdf_fetcher import fetch_pdf_for_doi
-from backend.models import ChunkMetadata, IngestionRecord, Paper
+from backend.models import CORE_MARKER, ChunkMetadata, IngestionRecord, Paper
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +40,27 @@ def _build_project_paper(result: dict) -> dict | None:
 def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
     """Route a successfully ingested paper to the catalog or project papers.
 
-    If core=True, append to core_papers.json.
-    If project is set (and not core), append to project papers.json.
+    Handles three cases:
+    - Normal ingestion: route to core catalog or project papers.json.
+    - ``shared=True``: paper shared to new project (metadata already updated in store).
+    - ``moved_to_core=True``: paper moved from project(s) to core (metadata already updated).
     """
+    if result.get("moved_to_core"):
+        # Scenario 2: metadata already updated in store; update JSON files
+        entry = _build_project_paper(result)
+        if entry:
+            pm = get_project_manager()
+            pm.remove_paper_from_all(result.get("doi", ""))
+            get_catalog().append(entry)
+        return
+
+    if result.get("shared"):
+        # Scenario 3: metadata already updated in store; add to project papers.json
+        entry = _build_project_paper(result)
+        if entry and project:
+            get_project_manager().add_paper(project, entry)
+        return
+
     entry = _build_project_paper(result)
     if not entry:
         return
@@ -56,15 +73,121 @@ def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
 async def _ingest_pdf(
     pdf_path: Path, project: str | None = None, doi: str | None = None, force: bool = False,
 ) -> dict:
-    """Shared ingestion logic for PDF upload and DOI add."""
+    """Shared ingestion logic for PDF upload and DOI add.
+
+    Flow: resolve DOI → check duplicate → resolve Crossref metadata → parse PDF → chunk → store.
+    DOI resolution and duplicate checks happen BEFORE expensive Docling parsing.
+    """
     warnings: list[str] = []
     log = get_ingestion_log()
     store = get_store()
 
-    # Check for duplicate by DOI before expensive parsing
-    if doi and not force:
+    # --- Step 1: Resolve DOI (cheap, before expensive parsing) ---
+    if not doi:
+        doi = extract_doi_from_raw_pdf(pdf_path)
+        if doi:
+            logger.info("Extracted DOI from raw PDF bytes: %s", doi)
+
+    # --- Step 2: DOI required gate ---
+    # If still no DOI, parse the full PDF as last resort
+    if not doi:
+        parsed = parse_pdf(pdf_path)
+        doi = parsed.metadata.get("doi")
+        if not doi:
+            error_msg = (
+                "Could not find a DOI in this PDF. "
+                "Please use the DOI input method instead, or ensure the PDF contains a valid DOI."
+            )
+            return {"paper_id": None, "title": parsed.title, "chunks": 0, "error": error_msg}
+        logger.info("Extracted DOI from parsed PDF text: %s", doi)
+    else:
+        parsed = None  # defer expensive parsing until after duplicate check
+
+    # --- Step 3: Duplicate check (before expensive parsing/Crossref) ---
+    if not force:
         log_entry = log.get_by_doi(doi)
-        if log_entry and log_entry["status"] == "success":
+        existing = store.find_paper_by_doi(doi)
+
+        if log_entry and log_entry["status"] == "success" and existing:
+            existing_projects = existing.get("projects", [])
+            is_existing_core = CORE_MARKER in existing_projects
+            existing_project_names = [p for p in existing_projects if p != CORE_MARKER]
+            target_project = project  # None means targeting core
+
+            # Scenario 1: Paper is in core, trying to add to a project
+            # → reject: already accessible from all projects
+            if is_existing_core and target_project:
+                return {
+                    "paper_id": existing["paper_id"],
+                    "title": existing["paper_title"],
+                    "chunks": existing["chunk_count"],
+                    "duplicate": True,
+                    "duplicate_location": "core",
+                    "message": (
+                        f'"{existing["paper_title"]}" is already in Core Library, '
+                        f"which is shared across all projects."
+                    ),
+                }
+
+            # Scenario 2: Paper is in project(s), trying to add to core
+            # → auto-move: update metadata + JSON files
+            if not is_existing_core and existing_project_names and not target_project:
+                updated = store.move_paper_to_core(existing["paper_id"])
+                project_list = ", ".join(existing_project_names)
+                logger.info(
+                    "Moved paper %s from projects [%s] to core (%d chunks updated)",
+                    existing["paper_id"], project_list, updated,
+                )
+                return {
+                    "paper_id": existing["paper_id"],
+                    "title": existing["paper_title"],
+                    "chunks": existing["chunk_count"],
+                    "doi": existing.get("paper_doi", ""),
+                    "authors": existing.get("paper_authors", ""),
+                    "year": existing.get("paper_year", 0),
+                    "moved_to_core": True,
+                    "previous_projects": existing_project_names,
+                    "message": (
+                        f'"{existing["paper_title"]}" was in project(s): {project_list}. '
+                        f"It has been moved to Core Library and is now shared across all projects."
+                    ),
+                }
+
+            # Scenario 3: Paper is in project Y, trying to add to project X
+            # → share: update chunk metadata, no re-ingestion
+            if target_project and target_project not in existing_projects:
+                updated = store.add_project_to_paper(existing["paper_id"], target_project)
+                logger.info(
+                    "Shared paper %s with project %s (%d chunks updated)",
+                    existing["paper_id"], target_project, updated,
+                )
+                return {
+                    "paper_id": existing["paper_id"],
+                    "title": existing["paper_title"],
+                    "chunks": existing["chunk_count"],
+                    "doi": existing.get("paper_doi", ""),
+                    "authors": existing.get("paper_authors", ""),
+                    "year": existing.get("paper_year", 0),
+                    "shared": True,
+                    "message": (
+                        f'"{existing["paper_title"]}" was already ingested. '
+                        f"It is now also shared with project {target_project}."
+                    ),
+                }
+
+            # Same-location duplicate (paper already in this exact target)
+            return {
+                "paper_id": existing["paper_id"],
+                "title": existing["paper_title"],
+                "chunks": existing["chunk_count"],
+                "duplicate": True,
+                "duplicate_location": "core" if is_existing_core else "project",
+                "duplicate_projects": existing_project_names,
+                "message": f'"{existing["paper_title"]}" is already in the library.',
+            }
+
+        elif log_entry and log_entry["status"] == "success":
+            # In ingestion log but not in ChromaDB (inconsistent state)
             return {
                 "paper_id": log_entry["paper_id"],
                 "title": log_entry["title"],
@@ -72,85 +195,57 @@ async def _ingest_pdf(
                 "duplicate": True,
                 "message": f"Paper with DOI {doi} already exists.",
             }
-        existing = store.find_paper_by_doi(doi)
-        if existing:
-            return {
-                "paper_id": existing["paper_id"],
-                "title": existing["paper_title"],
-                "chunks": existing["chunk_count"],
-                "duplicate": True,
-                "message": f"Paper with DOI {doi} already exists.",
-            }
-    elif doi and force:
+    else:
         existing = store.find_paper_by_doi(doi)
         if existing:
             logger.info("Force re-ingest: deleting existing paper %s (DOI: %s)", existing["paper_id"], doi)
             store.delete_paper(existing["paper_id"])
             log.delete(doi)
 
-    parsed = parse_pdf(pdf_path)
+    # --- Step 4: Resolve metadata via Crossref ---
+    paper_meta: dict = {"title": "", "authors": [], "year": 0, "journal": "", "doi": doi}
+    try:
+        crossref_meta = await resolve_doi(doi)
+        paper_meta.update(crossref_meta)
+    except Exception as e:
+        logger.warning("Crossref metadata resolution failed for DOI %s: %s", doi, e)
+        warnings.append(f"Metadata resolution failed for DOI {doi}: {e}")
+
+    # --- Step 5: Parse PDF if not already parsed ---
+    if parsed is None:
+        parsed = parse_pdf(pdf_path)
     if parsed.error:
         warnings.append(f"PDF parsing error: {parsed.error}")
         if not parsed.sections:
             log.record(IngestionRecord(
-                doi=doi or "", paper_id="", status="failed",
+                doi=doi, paper_id="", status="failed",
                 chunk_count=0, title=parsed.title, filename=pdf_path.name,
                 warnings=warnings, error=parsed.error,
             ))
             return {"paper_id": None, "title": parsed.title, "chunks": 0, "warnings": warnings, "error": parsed.error}
 
-    # Resolve metadata via DOI if available
-    paper_meta = {"title": parsed.title, "authors": [], "year": 0, "journal": "", "doi": doi}
-    found_doi = doi or parsed.metadata.get("doi")
-    if found_doi:
-        try:
-            crossref_meta = await resolve_doi(found_doi)
-            paper_meta.update(crossref_meta)
-        except Exception as e:
-            logger.warning("Crossref metadata resolution failed for DOI %s: %s", found_doi, e)
-            warnings.append(f"Metadata resolution failed for DOI {found_doi}: {e}")
+    # Use Crossref title if available, fall back to parsed title
+    if not paper_meta["title"]:
+        paper_meta["title"] = parsed.title
 
-    # Check for duplicate by DOI discovered from the PDF (when original doi param was None)
-    effective_doi = paper_meta.get("doi") or found_doi
-    if effective_doi and not doi and not force:
-        log_entry = log.get_by_doi(effective_doi)
-        if log_entry and log_entry["status"] == "success":
-            return {
-                "paper_id": log_entry["paper_id"],
-                "title": log_entry["title"],
-                "chunks": log_entry["chunk_count"],
-                "duplicate": True,
-                "message": f"Paper with DOI {effective_doi} already exists.",
-            }
-        existing = store.find_paper_by_doi(effective_doi)
-        if existing:
-            return {
-                "paper_id": existing["paper_id"],
-                "title": existing["paper_title"],
-                "chunks": existing["chunk_count"],
-                "duplicate": True,
-                "message": f"Paper with DOI {effective_doi} already exists.",
-            }
-
+    # --- Step 6: Chunk + store ---
     paper_id = str(uuid.uuid4())
-    projects = [project] if project else []
+    projects = [project] if project else [CORE_MARKER]
     paper = Paper(
         id=paper_id,
         title=paper_meta["title"],
         authors=paper_meta.get("authors", []),
         year=paper_meta.get("year", 0),
-        doi=paper_meta.get("doi"),
+        doi=doi,
         journal=paper_meta.get("journal"),
         filename=pdf_path.name,
         projects=projects,
     )
 
-    # Chunk sections
     chunks = chunk_sections(parsed.sections)
     if not chunks:
         return {"paper_id": paper_id, "title": paper.title, "chunks": 0}
 
-    # Build metadata and store
     texts = [c["text"] for c in chunks]
     metadatas = [
         ChunkMetadata(
@@ -161,7 +256,7 @@ async def _ingest_pdf(
             section_path=c["section_path"],
             chunk_type=c["chunk_type"],
             chunk_index=i,
-            projects=json.dumps(projects),
+            projects=projects,
             paper_doi=paper.doi or "",
             paper_journal=paper.journal or "",
         )
@@ -173,7 +268,7 @@ async def _ingest_pdf(
     paper.chunk_count = len(chunks)
 
     log.record(IngestionRecord(
-        doi=paper.doi or "",
+        doi=doi,
         paper_id=paper_id,
         status="success",
         chunk_count=len(chunks),
@@ -207,8 +302,13 @@ async def upload_pdf(
     dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
 
-    if result.get("duplicate"):
-        # Clean up the uploaded file — paper already exists
+    if result.get("duplicate") or result.get("error"):
+        # Clean up the uploaded file — paper already exists or ingestion failed
+        if dest.exists():
+            dest.unlink()
+    elif result.get("shared") or result.get("moved_to_core"):
+        # Metadata-only update — route to JSON files, then clean up uploaded file
+        _route_paper(result, project=project, core=core)
         if dest.exists():
             dest.unlink()
     else:
