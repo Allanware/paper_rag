@@ -41,8 +41,10 @@ All settings via `.env` (loaded by pydantic-settings in `config.py`):
 | `CROSSREF_EMAIL` | Email for Crossref API polite pool |
 | `MAX_FEEDBACK_ROUNDS` | Self-feedback loop iterations (default: `1`, `0` to disable) |
 | `FEEDBACK_TOP_K` | Chunks retrieved per gap query in feedback (default: `5`) |
+| `PARSE_TIMEOUT` | PDF parsing timeout in seconds (default: `120`) |
+| `DATA_DIR` | Root data directory (default: `./data`) |
 
-`get_anthropic_client()` handles both direct API key and proxy auth token. If `base_url` is set, it uses `auth_token`; otherwise falls back to `api_key`.
+`get_anthropic_client()` handles both direct API key and proxy auth token. `base_url` is always added if set. For credentials, `auth_token` takes precedence over `api_key` regardless of `base_url`.
 
 ## Data directory layout
 

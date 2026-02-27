@@ -2,8 +2,7 @@
 
 ## Tooling (IMPORTANT — read before running any commands)
 
-- **Always use `uv`, never `python3` or `pip`.** The `uv` binary is at `/Users/allanware/.local/bin/uv`. If `uv` is not on PATH, use the full path.
-- **Deploy command:** `uv run uvicorn backend.main:app --host 0.0.0.0 --port 8001 --workers 4` (always 4 workers, always 0.0.0.0 for Tailscale access).
+- **Always use `uv`, never `python3` or `pip`.**
 
 Scientific paper RAG system for the Skalalab research group. Ingests PDFs (via upload or DOI), indexes them with hybrid vector + lexical search, and answers questions with inline citations verified against source evidence.
 
@@ -71,10 +70,4 @@ curl -X POST http://localhost:8001/query -H 'Content-Type: application/json' -d 
 ```bash
 uv run python scripts/bulk_ingest.py                    # full pipeline
 uv run python scripts/bulk_ingest.py --skip-discover --skip-backbone --skip-download  # ingest only
-```
-
-**Run server** (default 8000 conflicts with second-brain, use 8001):
-```bash
-uv run uvicorn backend.main:app --reload --port 8001       # dev (hot-reload, single worker)
-uv run uvicorn backend.main:app --host 0.0.0.0 --port 8001 --workers 4  # production (4 workers, LAN-accessible)
 ```

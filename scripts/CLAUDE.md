@@ -10,6 +10,7 @@ Bulk ingestion and one-time migration utilities. Run from repo root with `uv run
 | `discover_core.py` | PubMed search for Skala MC first/last author papers |
 | `discover_backbone.py` | Crossref reference mining for frequently cited papers across the core set |
 | `migrate_metadata.py` | One-time migration: legacy JSON files → layered catalog (core_papers.json + ingestion_log.json) |
+| `migrate_core_metadata.py` | One-time migration: fix ChromaDB `projects` metadata for core papers (bulk ingestion stored `'["skala-lab"]'` instead of `'[]'`) |
 
 ## Common usage
 
