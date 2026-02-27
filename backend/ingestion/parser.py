@@ -29,6 +29,31 @@ from docling_core.types.doc import (
 
 logger = logging.getLogger(__name__)
 
+# Matches DOI patterns in raw PDF bytes (metadata, XMP, or early text)
+_DOI_BYTES_RE = re.compile(rb"(10\.\d{4,9}/[A-Za-z0-9._\-;()/]+[A-Za-z0-9])")
+
+
+def extract_doi_from_raw_pdf(pdf_path: Path) -> str | None:
+    """Try to extract a DOI from raw PDF bytes without full parsing (~1ms).
+
+    Reads the first 200 KB looking for DOI patterns in PDF metadata, XMP,
+    or hyperlink annotations.  Returns the first clean DOI found, or None.
+    """
+    try:
+        raw = pdf_path.read_bytes()[:200_000]
+        match = _DOI_BYTES_RE.search(raw)
+        if match:
+            doi = match.group(1).decode("ascii", errors="ignore").strip()
+            # Strip PDF metadata artifacts — raw bytes often contain entries
+            # like "/doi(10.1038/xxx)/Author(..." where ")/" is a PDF
+            # dictionary delimiter.  Valid DOIs never contain ")/".
+            doi = doi.split(")/")[0]
+            doi = doi.rstrip(".)")
+            return doi
+    except Exception as e:
+        logger.debug("extract_doi_from_raw_pdf failed for %s: %s", pdf_path, e)
+    return None
+
 
 @dataclass
 class ParsedDocument:
