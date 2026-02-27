@@ -145,6 +145,7 @@ async def _ingest_pdf(
                     "doi": existing.get("paper_doi", ""),
                     "authors": existing.get("paper_authors", ""),
                     "year": existing.get("paper_year", 0),
+                    "journal": existing.get("paper_journal", ""),
                     "moved_to_core": True,
                     "previous_projects": existing_project_names,
                     "message": (
@@ -168,6 +169,7 @@ async def _ingest_pdf(
                     "doi": existing.get("paper_doi", ""),
                     "authors": existing.get("paper_authors", ""),
                     "year": existing.get("paper_year", 0),
+                    "journal": existing.get("paper_journal", ""),
                     "shared": True,
                     "message": (
                         f'"{existing["paper_title"]}" was already ingested. '

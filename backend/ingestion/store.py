@@ -180,6 +180,7 @@ class DocumentStore:
                     "paper_authors": meta["paper_authors"],
                     "paper_year": meta["paper_year"],
                     "paper_doi": meta.get("paper_doi", ""),
+                    "paper_journal": meta.get("paper_journal", ""),
                     "projects": meta.get("projects", []),
                     "chunk_count": len(results["ids"]),
                 }
