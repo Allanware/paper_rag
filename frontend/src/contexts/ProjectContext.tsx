@@ -4,8 +4,8 @@ import { useAuth } from "./AuthContext";
 
 const STORAGE_KEY = "selectedScope";
 
-/** "all" = all papers, "core" = core library, anything else = project name */
-export type Scope = "all" | "core" | string;
+/** "core" = core library, anything else = project name */
+export type Scope = "core" | string;
 
 interface ProjectContextValue {
   projects: Project[];
@@ -22,9 +22,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [scope, setScopeState] = useState<Scope>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) ?? "all";
+      return localStorage.getItem(STORAGE_KEY) ?? "core";
     } catch {
-      return "all";
+      return "core";
     }
   });
 
@@ -39,9 +39,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       refreshProjects().then((list) => {
-        // If the saved scope is a project that no longer exists, reset to "all"
-        if (scope !== "all" && scope !== "core" && !list.some((p) => p.name === scope)) {
-          setScopeState("all");
+        // If the saved scope is a project that no longer exists, reset to "core"
+        if (scope !== "core" && !list.some((p) => p.name === scope)) {
+          setScopeState("core");
           localStorage.removeItem(STORAGE_KEY);
         }
       });
@@ -67,7 +67,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     await deleteProject(name);
     const list = await refreshProjects();
     if (scope === name || !list.some((p) => p.name === scope)) {
-      setScope("all");
+      setScope("core");
     }
   }, [refreshProjects, setScope, scope]);
 

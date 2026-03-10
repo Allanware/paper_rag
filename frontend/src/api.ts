@@ -90,6 +90,8 @@ export const registerUser = (username: string, password: string) =>
 
 export const getMe = () => api.get("/auth/me").then(r => r.data);
 
+export const listUsers = () => api.get("/auth/users").then(r => r.data);
+
 // Members
 export const listMembers = (project: string) =>
   api.get(`/projects/${project}/members`).then(r => r.data);

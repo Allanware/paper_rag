@@ -4,6 +4,7 @@ import { ProjectProvider } from "./contexts/ProjectContext";
 import QueryPage from "./pages/QueryPage";
 import UploadPage from "./pages/UploadPage";
 import LibraryPage from "./pages/LibraryPage";
+import ProjectsPage from "./pages/ProjectsPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 
@@ -16,6 +17,7 @@ function Shell() {
         <NavLink to="/" end>Query</NavLink>
         {user && <NavLink to="/upload">Upload</NavLink>}
         {user && <NavLink to="/library">Library</NavLink>}
+        {user && <NavLink to="/projects">Projects</NavLink>}
         {user ? (
           <div className="user-header">
             <span>{user.username}</span>
@@ -32,6 +34,7 @@ function Shell() {
         <Route path="/" element={<QueryPage />} />
         <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" />} />
         <Route path="/library" element={user ? <LibraryPage /> : <Navigate to="/login" />} />
+        <Route path="/projects" element={user ? <ProjectsPage /> : <Navigate to="/login" />} />
         <Route path="/login" element={user ? <Navigate to="/" /> : <LoginPage />} />
         <Route path="/register" element={user ? <Navigate to="/" /> : <RegisterPage />} />
       </Routes>

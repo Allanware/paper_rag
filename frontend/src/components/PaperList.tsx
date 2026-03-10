@@ -75,7 +75,7 @@ function PaperTable({
   );
 }
 
-export default function PaperList({ scope }: { scope: string }) {
+export default function PaperList({ scope, isAdmin = false }: { scope: string; isAdmin?: boolean }) {
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -84,7 +84,6 @@ export default function PaperList({ scope }: { scope: string }) {
 
   const load = () => {
     const opts =
-      scope === "all" ? {} :
       scope === "core" ? { scope: "core" } :
       { project: scope };
     listPapers(opts).then(setPapers);
@@ -150,9 +149,8 @@ export default function PaperList({ scope }: { scope: string }) {
   // - "core" view: delete on core papers
   // - project view: delete only on project-level papers (not core section)
   const canDelete = (sectionName: string) => {
-    if (scope === "all") return false;
-    if (scope === "core") return true;
-    // Project view: only the project's own section
+    if (scope === "core") return isAdmin;
+    // Project view: only the project's own section (not core section)
     return sectionName === scope;
   };
 

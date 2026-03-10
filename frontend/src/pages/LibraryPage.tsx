@@ -7,10 +7,9 @@ export default function LibraryPage() {
   const { scope } = useProject();
   const { user } = useAuth();
 
-  const effectiveScope = user ? scope : "core";
+  const effectiveScope = user ? (scope === "all" ? "core" : scope) : "core";
 
   const label =
-    effectiveScope === "all" ? "All Papers" :
     effectiveScope === "core" ? "Core Library" :
     `Project: ${effectiveScope}`;
 
@@ -18,7 +17,7 @@ export default function LibraryPage() {
     <div>
       <h1 className="page-title">{label}</h1>
       {user && <ScopeSelector />}
-      <PaperList scope={effectiveScope} />
+      <PaperList scope={effectiveScope} isAdmin={!!user?.is_admin} />
     </div>
   );
 }

@@ -949,12 +949,16 @@ html {
   margin-top: 0.5rem;
 }
 
-.member-add input {
+.member-add input,
+.member-add select {
   flex: 1;
   padding: 0.375rem 0.625rem;
   border: 1px solid var(--gray-300);
   border-radius: 6px;
   font-size: 0.8125rem;
+  font-family: var(--font-sans);
+  background: #fff;
+  color: var(--gray-800);
 }
 
 .member-add button {
@@ -976,4 +980,248 @@ html {
   cursor: pointer;
   margin-left: 0.5rem;
   color: var(--gray-500);
+}
+
+/* ── Projects Page ──────────────────────────────────────────────── */
+.projects-page {
+  max-width: none;
+}
+
+.projects-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.25rem;
+}
+
+.projects-header h2 {
+  margin: 0;
+}
+
+.projects-section {
+  margin-bottom: 1.5rem;
+}
+
+.projects-section h3 {
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gray-500);
+  margin-bottom: 0.75rem;
+}
+
+.projects-empty {
+  color: var(--gray-400);
+  font-size: 0.9rem;
+}
+
+.project-card {
+  border: 1.5px solid var(--gray-200);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.6rem;
+  background: #fff;
+  transition: border-color var(--transition-fast);
+}
+
+.project-card:hover {
+  border-color: var(--gray-300);
+}
+
+.project-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.project-card-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--gray-800);
+}
+
+.project-card-desc {
+  margin-left: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--gray-400);
+}
+
+.project-card-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.project-delete-btn {
+  background: none;
+  border: 1px solid var(--gray-300);
+  border-radius: 6px;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+  color: var(--gray-400);
+  transition: all var(--transition-fast);
+}
+
+.project-delete-btn:hover {
+  color: var(--color-error);
+  border-color: var(--color-error);
+  background: var(--color-error-bg);
+}
+
+.project-create-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  align-items: center;
+}
+
+.project-create-form input {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--gray-300);
+  border-radius: 6px;
+  font-size: 0.875rem;
+}
+
+.member-username {
+  font-weight: 500;
+  color: var(--gray-700);
+}
+
+/* -- Project Graph -- */
+.projects-layout {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.graph-container {
+  flex: 1;
+  min-width: 0;
+  border: 1.5px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  background: #fff;
+  overflow: hidden;
+}
+
+.graph-container.graph-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+}
+
+.project-graph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: default;
+}
+
+/* Links */
+.graph-link {
+  stroke: var(--gray-300);
+  stroke-width: 1.5;
+}
+
+.graph-link--creator {
+  stroke: var(--accent-400);
+  stroke-width: 2.5;
+}
+
+/* Project nodes (rounded rect) */
+.graph-node-rect {
+  fill: var(--accent-500);
+  cursor: grab;
+}
+
+.graph-node-rect:hover {
+  fill: var(--accent-600);
+}
+
+/* User nodes (circle) */
+.graph-node-circle {
+  fill: var(--gray-300);
+  cursor: grab;
+}
+
+.graph-node-circle:hover {
+  fill: var(--gray-400);
+}
+
+.graph-node-circle--current {
+  fill: var(--accent-400);
+}
+
+.graph-node-circle--current:hover {
+  fill: var(--accent-500);
+}
+
+/* Selected state */
+.graph-node--selected {
+  stroke: var(--accent-600);
+  stroke-width: 2.5;
+}
+
+/* Labels */
+.graph-node-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-node-label--project {
+  fill: #fff;
+  font-weight: 600;
+}
+
+.graph-node-label--user {
+  fill: var(--gray-700);
+  font-weight: 500;
+  font-size: 10px;
+}
+
+/* Detail panel */
+.project-detail-panel {
+  width: 280px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  background: #fff;
+  padding: 1rem;
+}
+
+.detail-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.5rem;
+}
+
+.detail-panel-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  word-break: break-word;
+}
+
+.detail-panel-desc {
+  font-size: 0.85rem;
+  color: var(--gray-500);
+  margin-bottom: 0.75rem;
+}
+
+.detail-panel-section {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--gray-500);
+  margin-top: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+
+.detail-panel-delete {
+  margin-top: 1rem;
+  width: 100%;
+  text-align: center;
 }

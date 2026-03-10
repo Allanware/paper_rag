@@ -116,17 +116,12 @@ export default function QueryPage() {
   const [showRecent, setShowRecent] = useState(false);
 
   // Map scope to query API params:
-  // "all" → no filter (search everything)
   // "core" → core_only (only core papers)
   // project → project filter (core + project papers)
   // When not logged in, force core_only
-  const queryOpts = !user
+  const queryOpts = !user || scope === "core"
     ? { core_only: true }
-    : scope === "core"
-      ? { core_only: true }
-      : scope !== "all"
-        ? { project: scope }
-        : undefined;
+    : { project: scope };
 
   useEffect(() => {
     setRecentQueries(loadRecentQueries());

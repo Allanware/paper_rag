@@ -1,14 +1,23 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { uploadPdf, addByDoi } from "../api";
 import { useProject } from "../contexts/ProjectContext";
+import { useAuth } from "../contexts/AuthContext";
 import ScopeSelector from "../components/ScopeSelector";
 
 type StatusType = "loading" | "success" | "warning" | "error" | "";
 
 export default function UploadPage() {
-  const { scope, setScope } = useProject();
-  // Upload doesn't support "all" — default to core
-  if (scope === "all") setScope("core");
+  const { scope, setScope, projects } = useProject();
+  const { user } = useAuth();
+  const isAdmin = !!user?.is_admin;
+
+  // Non-admin on "core" scope: redirect to first project or show nothing
+  useEffect(() => {
+    if (!isAdmin && scope === "core") {
+      if (projects.length > 0) setScope(projects[0].name);
+    }
+  }, [isAdmin, scope, projects]);
+
   const [doi, setDoi] = useState("");
   const [status, setStatus] = useState("");
   const [statusType, setStatusType] = useState<StatusType>("");
@@ -17,7 +26,7 @@ export default function UploadPage() {
   const [dragging, setDragging] = useState(false);
   const [elapsed, setElapsed] = useState(0);
 
-  const isCore = scope === "core" || scope === "all";
+  const isCore = scope === "core";
   const uploadOpts = isCore
     ? { core: true }
     : { project: scope };
@@ -103,7 +112,7 @@ export default function UploadPage() {
   return (
     <div>
       <h1 className="page-title">Upload Papers</h1>
-      <ScopeSelector showAll={false} />
+      <ScopeSelector hideCore={!isAdmin} />
 
       <div
         className={`drop-zone${dragging ? " dragging" : ""}`}
