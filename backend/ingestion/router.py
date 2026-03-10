@@ -267,7 +267,16 @@ async def _ingest_pdf(
         for i, c in enumerate(chunks)
     ]
 
-    store.add_chunks(texts, metadatas)
+    try:
+        store.add_chunks(texts, metadatas)
+    except (RuntimeError, MemoryError) as e:
+        logger.error("Embedding/storage failed for %s: %s", doi, e)
+        log.record(IngestionRecord(
+            doi=doi, paper_id=paper_id, status="failed",
+            chunk_count=0, title=paper.title, filename=pdf_path.name,
+            warnings=warnings, error=str(e),
+        ))
+        return {"paper_id": None, "title": paper.title, "chunks": 0, "error": f"Indexing failed: {e}", "warnings": warnings}
 
     paper.chunk_count = len(chunks)
 
