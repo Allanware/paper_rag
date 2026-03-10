@@ -112,8 +112,12 @@ export default function ProjectGraph({
 
     select(svg)
       .selectAll<SVGGElement, PositionedNode>(".graph-node")
-      .data(positionedNodes, (d) => d.id)
-      .call(dragBehavior);
+      .each(function (_, i, groups) {
+        const el = groups[i];
+        const nodeId = el.getAttribute("data-id");
+        const node = positionedNodes.find((n) => n.id === nodeId);
+        if (node) select(el).datum(node).call(dragBehavior);
+      });
   }, [positionedNodes, simulation]);
 
   const handleNodeClick = useCallback(
