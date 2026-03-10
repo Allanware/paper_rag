@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: list[int] = []
     llm_model: str = "claude-sonnet-4-6"
+    llm_temperature: float = 0.1
+    verifier_model: str = "claude-haiku-4-5-20251001"
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
     data_dir: Path = Path("./data")
@@ -18,6 +20,9 @@ class Settings(BaseSettings):
     max_feedback_rounds: int = 1
     feedback_top_k: int = 5
     parse_timeout: int = 120
+    jwt_secret: str = ""
+    admin_username: str = "admin"
+    admin_password: str = ""
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 
@@ -44,6 +49,10 @@ class Settings(BaseSettings):
     @property
     def ingestion_log_path(self) -> Path:
         return self.data_dir / "ingestion_log.json"
+
+    @property
+    def users_db_path(self) -> Path:
+        return self.data_dir / "users.db"
 
     def get_anthropic_client(self) -> anthropic.Anthropic:
         kwargs: dict = {}
