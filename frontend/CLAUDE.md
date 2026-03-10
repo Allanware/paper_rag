@@ -23,15 +23,19 @@ src/
   api.ts                   # Axios client for backend API
   main.tsx                 # Entry point
   contexts/
-    ProjectContext.tsx      # Global project scope state (shared across pages)
+    AuthContext.tsx       # Auth state (JWT, login/register/logout)
+    ProjectContext.tsx    # Global project scope state (shared across pages)
   pages/
-    QueryPage.tsx          # Ask questions, see cited answers
-    UploadPage.tsx         # Upload PDFs or add by DOI
-    LibraryPage.tsx        # Browse projects and papers
+    LoginPage.tsx        # Login form
+    RegisterPage.tsx     # Registration form
+    QueryPage.tsx        # Ask questions, see cited answers
+    UploadPage.tsx       # Upload PDFs or add by DOI
+    LibraryPage.tsx      # Browse projects and papers
   components/
-    CitationCard.tsx       # Expandable citation with source context
-    PaperList.tsx          # Paper table with metadata columns
-    ScopeSelector.tsx      # Project scope dropdown
+    MemberList.tsx       # Project member management panel
+    CitationCard.tsx     # Expandable citation with source context
+    PaperList.tsx        # Paper table with metadata columns
+    ScopeSelector.tsx    # Project scope dropdown
 ```
 
 ## Key dependencies
@@ -88,3 +92,13 @@ Three scopes, controlled by `ScopeSelector` chip bar (shared via `ProjectContext
   - `"all"` view → no delete buttons
   - `"core"` view → delete allowed on core papers
   - project view → delete only on project-level papers (not core section)
+
+## Authentication
+
+Auth state managed by `AuthContext` (JWT in localStorage, auto-attaches to axios requests).
+
+- Logged out: only Query page visible (core library only)
+- Logged in: all pages visible, scope selector shows user's projects
+- Admin: can see all projects, delete core papers
+
+Login/Register pages at `/login` and `/register`. Protected routes redirect to `/login`.
