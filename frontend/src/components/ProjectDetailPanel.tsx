@@ -34,6 +34,7 @@ interface Props {
   onTransferCreator: (project: string, newCreatorId: number) => Promise<void>;
   onDeleteProject: (name: string) => void;
   onClose: () => void;
+  readOnly?: boolean;
 }
 
 export default function ProjectDetailPanel({
@@ -49,6 +50,7 @@ export default function ProjectDetailPanel({
   onTransferCreator,
   onDeleteProject,
   onClose,
+  readOnly = false,
 }: Props) {
   const [selectedUserId, setSelectedUserId] = useState<number | "">("");
   const [adding, setAdding] = useState(false);
@@ -109,7 +111,7 @@ export default function ProjectDetailPanel({
 
         <h4 className="detail-panel-section">Members</h4>
 
-        {transferPicker && (
+        {!readOnly && transferPicker && (
           <div className="creator-transfer">
             <p>{proj.isCreator ? "Transfer creator role to:" : "Choose the new creator:"}</p>
             <select
@@ -145,7 +147,7 @@ export default function ProjectDetailPanel({
             <li key={m.id} className="member-item">
               <span className={`member-username${m.id === currentUserId ? " member-username--current" : ""}`}>{m.username}</span>
               {m.is_creator && <span className="member-role">creator</span>}
-              {m.is_creator && proj.isCreator && m.id === currentUserId && proj.members.length > 1 && (
+              {!readOnly && m.is_creator && proj.isCreator && m.id === currentUserId && proj.members.length > 1 && (
                 <button
                   className="step-down-inline-btn"
                   onClick={() => {
@@ -157,7 +159,7 @@ export default function ProjectDetailPanel({
                 </button>
               )}
               {m.is_admin && <span className="admin-badge">admin</span>}
-              {canManage && !m.is_creator && (
+              {!readOnly && canManage && !m.is_creator && (
                 <button
                   className="member-remove"
                   onClick={() => onRemoveMember(proj.name, m.id)}
@@ -165,7 +167,7 @@ export default function ProjectDetailPanel({
                   &times;
                 </button>
               )}
-              {isAdmin && m.is_creator && m.id !== currentUserId && (
+              {!readOnly && isAdmin && m.is_creator && m.id !== currentUserId && (
                 <button
                   className="member-remove"
                   onClick={() => {
@@ -187,7 +189,7 @@ export default function ProjectDetailPanel({
         </ul>
 
 
-        {canManage && availableUsers.length > 0 && (
+        {!readOnly && canManage && availableUsers.length > 0 && (
           <div className="member-add">
             <select
               value={selectedUserId}
@@ -208,7 +210,7 @@ export default function ProjectDetailPanel({
           </div>
         )}
 
-        {canDelete && (
+        {!readOnly && canDelete && (
           <button
             className="project-delete-btn detail-panel-delete"
             onClick={() => onDeleteProject(proj.name)}

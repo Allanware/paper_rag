@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, NavLink, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ProjectProvider } from "./contexts/ProjectContext";
+import useIsMobile from "./hooks/useIsMobile";
 import QueryPage from "./pages/QueryPage";
 import UploadPage from "./pages/UploadPage";
 import LibraryPage from "./pages/LibraryPage";
@@ -11,15 +12,16 @@ import AdminPage from "./pages/AdminPage";
 
 function Shell() {
   const { user, logout } = useAuth();
+  const isMobile = useIsMobile();
 
   return (
     <div className="app-shell">
       <nav className="app-nav">
         <NavLink to="/" end>Query</NavLink>
-        {user && <NavLink to="/upload">Upload</NavLink>}
-        {user && <NavLink to="/library">Library</NavLink>}
+        <NavLink to="/library">Library</NavLink>
+        {user && !isMobile && <NavLink to="/upload">Upload</NavLink>}
         {user && <NavLink to="/projects">Projects</NavLink>}
-        {user?.is_admin && <NavLink to="/admin">Admin</NavLink>}
+        {user?.is_admin && !isMobile && <NavLink to="/admin">Admin</NavLink>}
         {user ? (
           <div className="user-header">
             <span>{user.username}</span>
@@ -35,7 +37,7 @@ function Shell() {
       <Routes>
         <Route path="/" element={<QueryPage />} />
         <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" />} />
-        <Route path="/library" element={user ? <LibraryPage /> : <Navigate to="/login" />} />
+        <Route path="/library" element={<LibraryPage />} />
         <Route path="/projects" element={user ? <ProjectsPage /> : <Navigate to="/login" />} />
         <Route path="/admin" element={user?.is_admin ? <AdminPage /> : <Navigate to="/" />} />
         <Route path="/login" element={user ? <Navigate to="/" /> : <LoginPage />} />

@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useProject } from "../contexts/ProjectContext";
+import useIsMobile from "../hooks/useIsMobile";
 
 
 export default function ScopeSelector({ hideCore = false }: { hideCore?: boolean }) {
   const { projects, scope, setScope, handleCreateProject, handleDeleteProject } = useProject();
+  const isMobile = useIsMobile();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -35,22 +37,24 @@ export default function ScopeSelector({ hideCore = false }: { hideCore?: boolean
             className={`chip${scope === p.name ? " active" : ""}`}
           >
             {p.name}
-            <span
-              className="chip-delete"
-              onClick={(e) => { e.stopPropagation(); handleDeleteProject(p.name); }}
-              title={`Delete ${p.name}`}
-            >
-              x
-            </span>
+            {!isMobile && (
+              <span
+                className="chip-delete"
+                onClick={(e) => { e.stopPropagation(); handleDeleteProject(p.name); }}
+                title={`Delete ${p.name}`}
+              >
+                x
+              </span>
+            )}
           </button>
         ))}
-        {!creating && (
+        {!creating && !isMobile && (
           <button onClick={() => setCreating(true)} className="chip chip-new">
             + New
           </button>
         )}
       </div>
-      {creating && (
+      {creating && !isMobile && (
         <form onSubmit={handleCreate} className="scope-create-form">
           <input
             type="text"

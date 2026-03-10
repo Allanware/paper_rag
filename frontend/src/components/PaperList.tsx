@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { listPapers, deletePaper, type PaperInfo } from "../api";
 import MemberList from "./MemberList";
+import useIsMobile from "../hooks/useIsMobile";
 
 type SortKey = "paper_title" | "paper_year";
 type SortDir = "asc" | "desc";
@@ -17,6 +18,25 @@ function sortPapers(papers: PaperInfo[], key: SortKey, dir: SortDir) {
     return dir === "asc" ? cmp : -cmp;
   });
   return copy;
+}
+
+function PaperCards({ papers }: { papers: PaperInfo[] }) {
+  return (
+    <div className="paper-cards">
+      {papers.map((p) => (
+        <div key={p.paper_id} className="paper-card">
+          <div className="paper-card-title">
+            <Markdown rehypePlugins={[rehypeRaw]} components={{ p: ({ children }) => <>{children}</> }}>
+              {p.paper_title}
+            </Markdown>
+          </div>
+          <div className="paper-card-meta">
+            {p.paper_authors}{p.paper_year ? ` · ${p.paper_year}` : ""}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function PaperTable({
@@ -76,6 +96,7 @@ function PaperTable({
 }
 
 export default function PaperList({ scope, isAdmin = false }: { scope: string; isAdmin?: boolean }) {
+  const isMobile = useIsMobile();
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -156,7 +177,9 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
 
   // Single section in core view: no headers needed
   if (sections.length === 1 && scope === "core") {
-    return (
+    return isMobile ? (
+      <PaperCards papers={sections[0].papers} />
+    ) : (
       <PaperTable
         papers={sections[0].papers}
         sortKey={sortKey}
@@ -178,7 +201,7 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
             <span className="count">
               ({section.papers.length})
             </span>
-            {section.name !== "Core Library" && (
+            {!isMobile && section.name !== "Core Library" && (
               <button className="members-btn" onClick={() =>
                 setMembersProject(membersProject === section.name ? null : section.name)
               }>
@@ -186,17 +209,21 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
               </button>
             )}
           </h3>
-          {membersProject === section.name && (
+          {!isMobile && membersProject === section.name && (
             <MemberList project={section.name} onClose={() => setMembersProject(null)} />
           )}
-          <PaperTable
-            papers={section.papers}
-            sortKey={sortKey}
-            sortDir={sortDir}
-            toggleSort={toggleSort}
-            onDelete={handleDelete}
-            showDelete={canDelete(section.name)}
-          />
+          {isMobile ? (
+            <PaperCards papers={section.papers} />
+          ) : (
+            <PaperTable
+              papers={section.papers}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              toggleSort={toggleSort}
+              onDelete={handleDelete}
+              showDelete={canDelete(section.name)}
+            />
+          )}
         </div>
       ))}
     </div>

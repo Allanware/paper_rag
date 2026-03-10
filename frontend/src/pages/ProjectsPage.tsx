@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useProject } from "../contexts/ProjectContext";
+import useIsMobile from "../hooks/useIsMobile";
 import * as api from "../api";
 import ProjectGraph from "../components/ProjectGraph";
 import ProjectDetailPanel from "../components/ProjectDetailPanel";
@@ -29,6 +30,7 @@ interface ProjectWithMembers {
 
 export default function ProjectsPage() {
   const { user } = useAuth();
+  const isMobile = useIsMobile();
   const { projects, refreshProjects } = useProject();
   const [projectData, setProjectData] = useState<ProjectWithMembers[]>([]);
   const [allUsers, setAllUsers] = useState<UserInfo[]>([]);
@@ -185,12 +187,12 @@ export default function ProjectsPage() {
     <div className="projects-page">
       <div className="projects-header">
         <h2>Projects</h2>
-        {!creating && (
+        {!creating && !isMobile && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New project</button>
         )}
       </div>
 
-      {creating && (
+      {creating && !isMobile && (
         <form onSubmit={handleCreateProject} className="project-create-form">
           <input
             type="text"
@@ -237,6 +239,7 @@ export default function ProjectsPage() {
               onTransferCreator={handleTransferCreator}
               onDeleteProject={handleDeleteProject}
               onClose={() => setSelectedNodeId(null)}
+              readOnly={isMobile}
             />
           )}
         </div>

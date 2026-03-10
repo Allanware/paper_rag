@@ -152,35 +152,34 @@ export default function QueryPage() {
 
   return (
     <div>
-      <h1 className="page-title">Ask the Vault</h1>
       {user && <ScopeSelector />}
-      <form onSubmit={handleSubmit}>
-        <div className="search-wrapper">
-          <input
-            type="text"
-            className="search-input"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onFocus={() => setShowRecent(true)}
-            onBlur={() => setTimeout(() => setShowRecent(false), 150)}
-            placeholder="What is the fluorescence lifetime of free NADH?"
-          />
-          {showRecent && recentQueries.length > 0 && (
-            <ul className="recent-queries">
-              {recentQueries.map((q, i) => (
-                <li
-                  key={i}
-                  onMouseDown={() => handleSelectRecent(q)}
-                >
-                  {q}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="search-actions">
-          <button type="submit" disabled={loading} className="btn btn-primary">
-            {loading ? "Searching..." : "Search"}
+      <form onSubmit={handleSubmit} className="search-form">
+        <div className="search-row">
+          <div className="search-wrapper">
+            <input
+              type="text"
+              className="search-input"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onFocus={() => setShowRecent(true)}
+              onBlur={() => setTimeout(() => setShowRecent(false), 150)}
+              placeholder="What is the fluorescence lifetime of free NADH?"
+            />
+            {showRecent && recentQueries.length > 0 && (
+              <ul className="recent-queries">
+                {recentQueries.map((q, i) => (
+                  <li
+                    key={i}
+                    onMouseDown={() => handleSelectRecent(q)}
+                  >
+                    {q}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <button type="submit" disabled={loading} className="btn btn-primary search-btn">
+            {loading ? "..." : "Go"}
           </button>
         </div>
       </form>
