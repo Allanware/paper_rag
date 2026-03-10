@@ -118,7 +118,7 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
     // Determine section order based on scope
     const ordered: { name: string; papers: PaperInfo[] }[] = [];
 
-    if (scope !== "all" && scope !== "core") {
+    if (scope !== "core") {
       // Project view: project papers first, then Core Library
       const projectPapers = groups.get(scope);
       if (projectPapers) {

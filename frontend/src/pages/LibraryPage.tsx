@@ -7,7 +7,7 @@ export default function LibraryPage() {
   const { scope } = useProject();
   const { user } = useAuth();
 
-  const effectiveScope = user ? (scope === "all" ? "core" : scope) : "core";
+  const effectiveScope = user ? scope : "core";
 
   const label =
     effectiveScope === "core" ? "Core Library" :

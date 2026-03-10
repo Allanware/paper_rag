@@ -26,8 +26,7 @@ PUT    /papers/{id}/projects      # Update project assignments
 
 - Core Library view: delete button on core papers (full delete from all stores).
 - Project view: delete button only on project-level papers (not on core papers shown in that view).
-- All Papers view: no delete buttons (papers must be deleted from their owning scope).
 
 ## Library grouping
 
-"All Papers" view groups papers into sections (Core Library, then each project) with headers and counts. Project view shows project papers first, then Core Library.
+Project view shows project papers first, then Core Library section.

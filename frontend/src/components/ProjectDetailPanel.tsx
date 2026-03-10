@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NODE_COLORS, DEFAULT_NODE_COLOR, type NodeColor } from "./projectColors";
 
 interface Member {
   id: number;
@@ -25,6 +26,8 @@ interface Props {
   projects: ProjectWithMembers[];
   allUsers: UserInfo[];
   isAdmin: boolean;
+  colorMap: Record<string, NodeColor>;
+  onColorChange: (project: string, color: NodeColor) => void;
   onAddMember: (project: string, username: string) => Promise<void>;
   onRemoveMember: (project: string, userId: number) => Promise<void>;
   onDeleteProject: (name: string) => void;
@@ -36,6 +39,8 @@ export default function ProjectDetailPanel({
   projects,
   allUsers,
   isAdmin,
+  colorMap,
+  onColorChange,
   onAddMember,
   onRemoveMember,
   onDeleteProject,
@@ -58,6 +63,7 @@ export default function ProjectDetailPanel({
     const availableUsers = allUsers.filter(
       (u) => !memberIds.has(u.id) && u.username !== "admin"
     );
+    const activeColor = colorMap[proj.name] ?? DEFAULT_NODE_COLOR;
 
     const handleAdd = async () => {
       if (selectedUserId === "") return;
@@ -75,8 +81,21 @@ export default function ProjectDetailPanel({
     return (
       <div className="project-detail-panel">
         <div className="detail-panel-header">
-          <h3>{proj.name}</h3>
-          <button className="member-close" onClick={onClose}>&times;</button>
+          <div className="detail-panel-title-row">
+            <h3>{proj.name}</h3>
+            <div className="detail-panel-swatches">
+              {NODE_COLORS.map((c) => (
+                <button
+                  key={c.name}
+                  className={`graph-palette-swatch ${c.name === activeColor.name ? "graph-palette-swatch--active" : ""}`}
+                  style={{ background: c.fill }}
+                  onClick={() => onColorChange(proj.name, c)}
+                  title={c.name}
+                />
+              ))}
+            </div>
+          </div>
+          <button className="member-close" onClick={onClose}>&#9662;</button>
         </div>
         {proj.description && (
           <p className="detail-panel-desc">{proj.description}</p>
@@ -147,7 +166,7 @@ export default function ProjectDetailPanel({
     <div className="project-detail-panel">
       <div className="detail-panel-header">
         <h3>{userInfo.username}</h3>
-        <button className="member-close" onClick={onClose}>&times;</button>
+        <button className="member-close" onClick={onClose}>&#9662;</button>
       </div>
 
       <h4 className="detail-panel-section">Projects</h4>

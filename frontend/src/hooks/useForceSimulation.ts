@@ -41,13 +41,21 @@ export function useForceSimulation(
 ) {
   const simRef = useRef<Simulation<GraphNode, GraphLink> | null>(null);
   const rafRef = useRef<number>(0);
+  const boundsRef = useRef({ width, height });
+  boundsRef.current = { width, height };
   const [positionedNodes, setPositionedNodes] = useState<PositionedNode[]>([]);
   const [positionedLinks, setPositionedLinks] = useState<PositionedLink[]>([]);
 
   const flush = useCallback(() => {
     const sim = simRef.current;
     if (!sim) return;
+    const pad = 30;
+    const { width: w, height: h } = boundsRef.current;
     const simNodes = sim.nodes() as PositionedNode[];
+    for (const n of simNodes) {
+      n.x = Math.max(pad, Math.min(w - pad, n.x));
+      n.y = Math.max(pad, Math.min(h - pad, n.y));
+    }
     setPositionedNodes(simNodes.map((n) => ({ ...n })));
 
     const linkForce = sim.force("link") as ReturnType<typeof forceLink<GraphNode, GraphLink>> | undefined;

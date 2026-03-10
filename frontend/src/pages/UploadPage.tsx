@@ -111,7 +111,7 @@ export default function UploadPage() {
 
   return (
     <div>
-      <h1 className="page-title">Upload Papers</h1>
+      <h1 className="page-title">Upload Papers to a Project</h1>
       <ScopeSelector hideCore={!isAdmin} />
 
       <div

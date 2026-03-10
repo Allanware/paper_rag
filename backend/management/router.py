@@ -165,7 +165,7 @@ async def list_papers(
         if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
             raise HTTPException(status_code=403, detail="Not a member of this project")
         return _build_paper_list(project=project)
-    # "all" scope -- return core + user's projects only
+    # No scope/project filter -- return core + user's projects
     if user.get("is_admin"):
         return _build_paper_list()
     user_projects = db.get_user_projects(user["sub"])

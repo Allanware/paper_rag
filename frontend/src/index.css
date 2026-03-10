@@ -1121,15 +1121,9 @@ html {
 /* Links */
 .graph-link {
   stroke: var(--gray-300);
-  stroke-width: 1.5;
 }
 
-.graph-link--creator {
-  stroke: var(--accent-400);
-  stroke-width: 2.5;
-}
-
-/* Project nodes (rounded rect) */
+/* Project nodes (ellipse) */
 .graph-node-rect {
   fill: var(--accent-500);
   cursor: grab;
@@ -1149,17 +1143,9 @@ html {
   fill: var(--gray-400);
 }
 
-.graph-node-circle--current {
-  fill: var(--accent-400);
-}
 
-.graph-node-circle--current:hover {
-  fill: var(--accent-500);
-}
-
-/* Selected state */
+/* Selected state — stroke color set inline to match palette */
 .graph-node--selected {
-  stroke: var(--accent-600);
   stroke-width: 2.5;
 }
 
@@ -1178,13 +1164,12 @@ html {
 
 .graph-node-label--user {
   fill: var(--gray-700);
-  font-weight: 500;
   font-size: 10px;
 }
 
 /* Detail panel */
 .project-detail-panel {
-  width: 280px;
+  width: 240px;
   flex-shrink: 0;
   border: 1.5px solid var(--gray-200);
   border-radius: var(--radius-lg);
@@ -1199,10 +1184,47 @@ html {
   margin-bottom: 0.5rem;
 }
 
+.detail-panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
 .detail-panel-header h3 {
   margin: 0;
   font-size: 1rem;
   word-break: break-word;
+}
+
+.detail-panel-header .member-close {
+  font-size: 1.5rem;
+  line-height: 1;
+  padding: 0.1rem 0.3rem;
+}
+
+.detail-panel-swatches {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.detail-panel-swatches .graph-palette-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.detail-panel-swatches .graph-palette-swatch:hover {
+  transform: scale(1.2);
+}
+
+.detail-panel-swatches .graph-palette-swatch--active {
+  border-color: var(--gray-700);
 }
 
 .detail-panel-desc {

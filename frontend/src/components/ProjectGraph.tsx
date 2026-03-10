@@ -7,6 +7,7 @@ import {
   type GraphLink,
   type PositionedNode,
 } from "../hooks/useForceSimulation";
+import { DEFAULT_NODE_COLOR, type NodeColor } from "./projectColors";
 
 interface Member {
   id: number;
@@ -27,6 +28,7 @@ interface Props {
   projects: ProjectWithMembers[];
   currentUserId: number | undefined;
   selectedNodeId: string | null;
+  colorMap: Record<string, NodeColor>;
   onSelectNode: (id: string | null) => void;
 }
 
@@ -70,6 +72,7 @@ export default function ProjectGraph({
   projects,
   currentUserId,
   selectedNodeId,
+  colorMap,
   onSelectNode,
 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -92,22 +95,31 @@ export default function ProjectGraph({
     const sim = simulation.current;
     if (!svg || !sim) return;
 
+    const findSimNode = (d: PositionedNode) =>
+      (sim.nodes() as PositionedNode[]).find((n) => n.id === d.id);
+
     const dragBehavior = d3Drag<SVGGElement, PositionedNode>()
       .on("start", (event, d) => {
         dragDistRef.current = 0;
+        const node = findSimNode(d);
+        if (!node) return;
         if (!event.active) sim.alphaTarget(0.3).restart();
-        d.fx = d.x;
-        d.fy = d.y;
+        node.fx = node.x;
+        node.fy = node.y;
       })
       .on("drag", (event, d) => {
         dragDistRef.current += Math.abs(event.dx) + Math.abs(event.dy);
-        d.fx = event.x;
-        d.fy = event.y;
+        const node = findSimNode(d);
+        if (!node) return;
+        node.fx = event.x;
+        node.fy = event.y;
       })
       .on("end", (event, d) => {
+        const node = findSimNode(d);
+        if (!node) return;
         if (!event.active) sim.alphaTarget(0);
-        d.fx = null;
-        d.fy = null;
+        node.fx = null;
+        node.fy = null;
       });
 
     select(svg)
@@ -159,11 +171,12 @@ export default function ProjectGraph({
         {positionedLinks.map((l, i) => (
           <line
             key={i}
-            className={`graph-link ${l.isCreator ? "graph-link--creator" : ""}`}
+            className="graph-link"
             x1={l.source.x}
             y1={l.source.y}
             x2={l.target.x}
             y2={l.target.y}
+            strokeWidth={l.isCreator ? 3 : 1.5}
           />
         ))}
 
@@ -173,6 +186,7 @@ export default function ProjectGraph({
           const isCurrentUser = n.id === currentUserNodeId;
 
           if (n.type === "project") {
+            const color = colorMap[n.label] ?? DEFAULT_NODE_COLOR;
             return (
               <g
                 key={n.id}
@@ -181,14 +195,11 @@ export default function ProjectGraph({
                 onClick={() => handleNodeClick(n.id)}
                 data-id={n.id}
               >
-                <rect
+                <ellipse
                   className={`graph-node-rect ${isSelected ? "graph-node--selected" : ""}`}
-                  x={-RECT_W / 2}
-                  y={-RECT_H / 2}
-                  width={RECT_W}
-                  height={RECT_H}
-                  rx={8}
-                  ry={8}
+                  rx={RECT_W / 2}
+                  ry={RECT_H / 2}
+                  style={{ fill: color.fill, stroke: isSelected ? color.hover : undefined }}
                 />
                 <text className="graph-node-label graph-node-label--project" textAnchor="middle" dy="0.35em">
                   {truncate(n.label, 15)}
@@ -206,10 +217,11 @@ export default function ProjectGraph({
               data-id={n.id}
             >
               <circle
-                className={`graph-node-circle ${isCurrentUser ? "graph-node-circle--current" : ""} ${isSelected ? "graph-node--selected" : ""}`}
+                className={`graph-node-circle ${isSelected ? "graph-node--selected" : ""}`}
                 r={CIRCLE_R}
+                style={{ stroke: isSelected ? "#475569" : undefined }}
               />
-              <text className="graph-node-label graph-node-label--user" textAnchor="middle" dy="0.35em">
+              <text className="graph-node-label graph-node-label--user" textAnchor="middle" dy="0.35em" fontWeight={isCurrentUser ? 700 : 500}>
                 {truncate(n.label, 10)}
               </text>
             </g>

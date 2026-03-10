@@ -1,9 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useProject } from "../contexts/ProjectContext";
 import * as api from "../api";
 import ProjectGraph from "../components/ProjectGraph";
 import ProjectDetailPanel from "../components/ProjectDetailPanel";
+import { type NodeColor } from "../components/projectColors";
 
 interface Member {
   id: number;
@@ -34,6 +35,36 @@ export default function ProjectsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const colorKey = `projectColorMap:${user?.username ?? ""}`;
+
+  const [colorMap, setColorMap] = useState<Record<string, NodeColor>>(() => {
+    try {
+      const saved = localStorage.getItem(colorKey);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const persistColors = useCallback((map: Record<string, NodeColor>) => {
+    localStorage.setItem(colorKey, JSON.stringify(map));
+  }, [colorKey]);
+
+  const handleColorChange = useCallback((project: string, color: NodeColor) => {
+    setColorMap((prev) => {
+      const next = { ...prev, [project]: color };
+      persistColors(next);
+      return next;
+    });
+  }, [persistColors]);
+
+  const removeProjectColor = useCallback((project: string) => {
+    setColorMap((prev) => {
+      const { [project]: _, ...rest } = prev;
+      persistColors(rest);
+      return rest;
+    });
+  }, [persistColors]);
 
   // New project form
   const [creating, setCreating] = useState(false);
@@ -58,6 +89,20 @@ export default function ProjectsPage() {
         results.push({ ...p, members, isCreator });
       }
       setProjectData(results);
+      if (!selectedNodeId && results.length > 0) {
+        setSelectedNodeId(`project:${results[0].name}`);
+      }
+      // Prune colors for projects user is no longer in
+      const currentNames = new Set(results.map((r) => r.name));
+      setColorMap((prev) => {
+        const pruned = Object.fromEntries(
+          Object.entries(prev).filter(([k]) => currentNames.has(k))
+        );
+        if (Object.keys(pruned).length !== Object.keys(prev).length) {
+          persistColors(pruned);
+        }
+        return pruned;
+      });
     } catch {
       setError("Failed to load project data");
     } finally {
@@ -90,6 +135,7 @@ export default function ProjectsPage() {
     setError("");
     try {
       await api.deleteProject(name);
+      removeProjectColor(name);
       setSelectedNodeId(null);
       refreshProjects();
     } catch (err: any) {
@@ -153,6 +199,7 @@ export default function ProjectsPage() {
             projects={projectData}
             currentUserId={user.id}
             selectedNodeId={selectedNodeId}
+            colorMap={colorMap}
             onSelectNode={setSelectedNodeId}
           />
           {selectedNodeId && (
@@ -161,6 +208,8 @@ export default function ProjectsPage() {
               projects={projectData}
               allUsers={allUsers}
               isAdmin={user.is_admin}
+              colorMap={colorMap}
+              onColorChange={handleColorChange}
               onAddMember={handleAddMember}
               onRemoveMember={handleRemoveMember}
               onDeleteProject={handleDeleteProject}
