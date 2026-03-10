@@ -1,8 +1,12 @@
+from __future__ import annotations
+
 import re
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.auth.dependencies import get_optional_user
+from backend.ingestion.dependencies import get_auth_db
 from backend.models import SearchResult
 from backend.retrieval.search import retrieve
 from backend.retrieval.generator import generate_answer
@@ -65,7 +69,13 @@ def _inject_scores(answer: str, score_map: dict[str, float]) -> str:
 
 
 @router.post("/query")
-async def query(req: QueryRequest):
+async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user)):
+    if req.project:
+        if user is None:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        db = get_auth_db()
+        if not user.get("is_admin") and not db.is_project_member(req.project, user["sub"]):
+            raise HTTPException(status_code=403, detail="Not a member of this project")
     # Stage 1-2: Hybrid retrieval + reranking
     results = retrieve(req.question, top_k=req.top_k, project=req.project, core_only=req.core_only)
 

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 import backend.config
-from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
+from backend.auth.dependencies import get_current_user, get_optional_user
+from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
 
 router = APIRouter(tags=["management"])
 
@@ -12,6 +13,10 @@ router = APIRouter(tags=["management"])
 class CreateProjectRequest(BaseModel):
     name: str
     description: str = ""
+
+
+class AddMemberRequest(BaseModel):
+    username: str
 
 
 def _format_authors(authors_raw) -> str:
@@ -111,28 +116,72 @@ def _build_paper_list(
 
 
 @router.get("/projects")
-async def list_projects():
-    return get_project_manager().list_all()
+async def list_projects(user: dict = Depends(get_current_user)):
+    pm = get_project_manager()
+    all_projects = pm.list_all()
+    if user.get("is_admin"):
+        return all_projects
+    db = get_auth_db()
+    user_projects = set(db.get_user_projects(user["sub"]))
+    return [p for p in all_projects if p["name"] in user_projects]
 
 
 @router.post("/projects")
-async def create_project(req: CreateProjectRequest):
-    return get_project_manager().create(req.name, req.description)
+async def create_project(req: CreateProjectRequest, user: dict = Depends(get_current_user)):
+    pm = get_project_manager()
+    result = pm.create(req.name, req.description or "")
+    db = get_auth_db()
+    db.add_project_member(req.name, user["sub"], is_creator=True)
+    return result
 
 
 @router.delete("/projects/{name}")
-async def delete_project(name: str):
-    deleted = get_project_manager().delete(name)
+async def delete_project(name: str, user: dict = Depends(get_current_user)):
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
+    pm = get_project_manager()
+    deleted = pm.delete(name)
+    if deleted:
+        db.delete_project_members(name)
     return {"deleted": deleted}
 
 
 @router.get("/papers")
-async def list_papers(project: str | None = None, scope: str | None = None):
-    return _build_paper_list(project=project, scope=scope)
+async def list_papers(
+    project: str | None = None,
+    scope: str | None = None,
+    user: dict | None = Depends(get_optional_user),
+):
+    db = get_auth_db()
+    # Anonymous users can only see core papers
+    if user is None:
+        return _build_paper_list(scope="core")
+    # Core scope -- anyone logged in can see
+    if scope == "core":
+        return _build_paper_list(scope="core")
+    # Project scope requires membership
+    if project is not None:
+        if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+            raise HTTPException(status_code=403, detail="Not a member of this project")
+        return _build_paper_list(project=project)
+    # "all" scope -- return core + user's projects only
+    if user.get("is_admin"):
+        return _build_paper_list()
+    user_projects = db.get_user_projects(user["sub"])
+    papers = _build_paper_list(scope="core")
+    seen_ids = {p["paper_id"] for p in papers}
+    for proj_name in user_projects:
+        proj_papers = _build_paper_list(project=proj_name)
+        for p in proj_papers:
+            if p["paper_id"] not in seen_ids:
+                papers.append(p)
+                seen_ids.add(p["paper_id"])
+    return papers
 
 
 @router.delete("/papers/{paper_id}")
-async def delete_paper(paper_id: str):
+async def delete_paper(paper_id: str, user: dict = Depends(get_current_user)):
     store = get_store()
     log = get_ingestion_log()
     pm = get_project_manager()
@@ -158,3 +207,38 @@ async def delete_paper(paper_id: str):
             pdf_path.unlink()
 
     return {"paper_id": paper_id, "deleted_chunks": count}
+
+
+# -- Member management --
+
+
+@router.get("/projects/{name}/members")
+async def list_members(name: str, user: dict = Depends(get_current_user)):
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_member(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Not a member of this project")
+    return db.list_project_members(name)
+
+
+@router.post("/projects/{name}/members")
+async def add_member(name: str, req: AddMemberRequest, user: dict = Depends(get_current_user)):
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Only the project creator or admin can add members")
+    target = db.get_user_by_username(req.username)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"User '{req.username}' not found")
+    try:
+        db.add_project_member(name, target["id"])
+    except ValueError:
+        raise HTTPException(status_code=409, detail="User is already a member")
+    return {"added": req.username}
+
+
+@router.delete("/projects/{name}/members/{user_id}")
+async def remove_member(name: str, user_id: int, user: dict = Depends(get_current_user)):
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Only the project creator or admin can remove members")
+    db.remove_project_member(name, user_id)
+    return {"removed": user_id}

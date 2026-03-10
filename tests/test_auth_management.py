@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import os
+import pytest
+from httpx import AsyncClient, ASGITransport
+
+os.environ["JWT_SECRET"] = "test-secret"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "adminpw"
+
+from backend.main import app
+
+
+@pytest.fixture
+def client():
+    # Seed admin user (mirrors lifespan, which doesn't run under ASGITransport)
+    import backend.config
+    from backend.ingestion.dependencies import get_auth_db
+    if backend.config.settings.admin_password:
+        db = get_auth_db()
+        db.seed_admin(backend.config.settings.admin_username, backend.config.settings.admin_password)
+
+    transport = ASGITransport(app=app)
+    return AsyncClient(transport=transport, base_url="http://test")
+
+
+async def _register(client, username="testuser", password="pw"):
+    resp = await client.post("/auth/register", json={"username": username, "password": password})
+    return resp.json()["token"]
+
+
+async def _admin_token(client):
+    resp = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    return resp.json()["token"]
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.anyio
+async def test_list_projects_requires_auth(client):
+    resp = await client.get("/projects")
+    assert resp.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_create_project_requires_auth(client):
+    resp = await client.post("/projects", json={"name": "p1"})
+    assert resp.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_create_project_adds_creator_membership(client):
+    token = await _register(client, "creator1")
+    resp = await client.post("/projects", json={"name": "my-proj"}, headers=_auth(token))
+    assert resp.status_code == 200
+    resp2 = await client.get("/projects", headers=_auth(token))
+    names = [p["name"] for p in resp2.json()]
+    assert "my-proj" in names
+
+
+@pytest.mark.anyio
+async def test_non_member_cannot_see_project(client):
+    token1 = await _register(client, "user-a")
+    token2 = await _register(client, "user-b")
+    await client.post("/projects", json={"name": "secret-proj"}, headers=_auth(token1))
+    resp = await client.get("/projects", headers=_auth(token2))
+    names = [p["name"] for p in resp.json()]
+    assert "secret-proj" not in names
+
+
+@pytest.mark.anyio
+async def test_admin_sees_all_projects(client):
+    token = await _register(client, "user-c")
+    await client.post("/projects", json={"name": "hidden-proj"}, headers=_auth(token))
+    admin = await _admin_token(client)
+    resp = await client.get("/projects", headers=_auth(admin))
+    names = [p["name"] for p in resp.json()]
+    assert "hidden-proj" in names
+
+
+@pytest.mark.anyio
+async def test_delete_project_creator_only(client):
+    token1 = await _register(client, "owner1")
+    token2 = await _register(client, "other1")
+    await client.post("/projects", json={"name": "del-proj"}, headers=_auth(token1))
+    resp = await client.delete("/projects/del-proj", headers=_auth(token2))
+    assert resp.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_delete_project_admin_can(client):
+    token = await _register(client, "owner2")
+    await client.post("/projects", json={"name": "admin-del"}, headers=_auth(token))
+    admin = await _admin_token(client)
+    resp = await client.delete("/projects/admin-del", headers=_auth(admin))
+    assert resp.status_code == 200
