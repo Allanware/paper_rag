@@ -1,8 +1,10 @@
 import { useState, useEffect } from "react";
 import Markdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
+import remarkGfm from "remark-gfm";
 import { query, type QueryResult } from "../api";
 import { useProject } from "../contexts/ProjectContext";
+import { useAuth } from "../contexts/AuthContext";
 import ScopeSelector from "../components/ScopeSelector";
 
 const RECENT_QUERIES_KEY = "recentQueries";
@@ -106,6 +108,7 @@ function saveRecentQuery(q: string) {
 export default function QueryPage() {
   const [question, setQuestion] = useState("");
   const { scope } = useProject();
+  const { user } = useAuth();
   const [result, setResult] = useState<QueryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -116,11 +119,14 @@ export default function QueryPage() {
   // "all" → no filter (search everything)
   // "core" → core_only (only core papers)
   // project → project filter (core + project papers)
-  const queryOpts = scope === "core"
+  // When not logged in, force core_only
+  const queryOpts = !user
     ? { core_only: true }
-    : scope !== "all"
-      ? { project: scope }
-      : undefined;
+    : scope === "core"
+      ? { core_only: true }
+      : scope !== "all"
+        ? { project: scope }
+        : undefined;
 
   useEffect(() => {
     setRecentQueries(loadRecentQueries());
@@ -152,7 +158,7 @@ export default function QueryPage() {
   return (
     <div>
       <h1 className="page-title">Ask the Vault</h1>
-      <ScopeSelector />
+      {user && <ScopeSelector />}
       <form onSubmit={handleSubmit}>
         <div className="search-wrapper">
           <input
@@ -188,7 +194,7 @@ export default function QueryPage() {
 
       {result && (
         <div className="answer-block">
-          <Markdown rehypePlugins={[rehypeRaw]}>{convertToFootnotes(result.answer)}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{convertToFootnotes(result.answer)}</Markdown>
         </div>
       )}
     </div>

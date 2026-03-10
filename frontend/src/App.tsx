@@ -1,26 +1,52 @@
-import { BrowserRouter, Routes, Route, NavLink } from "react-router-dom";
+import { BrowserRouter, Routes, Route, NavLink, Navigate } from "react-router-dom";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ProjectProvider } from "./contexts/ProjectContext";
 import QueryPage from "./pages/QueryPage";
 import UploadPage from "./pages/UploadPage";
 import LibraryPage from "./pages/LibraryPage";
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
+
+function Shell() {
+  const { user, logout } = useAuth();
+
+  return (
+    <div className="app-shell">
+      <nav className="app-nav">
+        <NavLink to="/" end>Query</NavLink>
+        {user && <NavLink to="/upload">Upload</NavLink>}
+        {user && <NavLink to="/library">Library</NavLink>}
+        {user ? (
+          <div className="user-header">
+            <span>{user.username}</span>
+            {user.is_admin && <span className="admin-badge">admin</span>}
+            <button onClick={logout}>Log out</button>
+          </div>
+        ) : (
+          <div className="user-header">
+            <NavLink to="/login">Log in</NavLink>
+          </div>
+        )}
+      </nav>
+      <Routes>
+        <Route path="/" element={<QueryPage />} />
+        <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" />} />
+        <Route path="/library" element={user ? <LibraryPage /> : <Navigate to="/login" />} />
+        <Route path="/login" element={user ? <Navigate to="/" /> : <LoginPage />} />
+        <Route path="/register" element={user ? <Navigate to="/" /> : <RegisterPage />} />
+      </Routes>
+    </div>
+  );
+}
 
 export default function App() {
   return (
     <BrowserRouter>
-      <ProjectProvider>
-        <div className="app-shell">
-          <nav className="app-nav">
-            <NavLink to="/" end>Query</NavLink>
-            <NavLink to="/upload">Upload</NavLink>
-            <NavLink to="/library">Library</NavLink>
-          </nav>
-          <Routes>
-            <Route path="/" element={<QueryPage />} />
-            <Route path="/upload" element={<UploadPage />} />
-            <Route path="/library" element={<LibraryPage />} />
-          </Routes>
-        </div>
-      </ProjectProvider>
+      <AuthProvider>
+        <ProjectProvider>
+          <Shell />
+        </ProjectProvider>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

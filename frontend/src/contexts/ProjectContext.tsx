@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { listProjects, createProject, deleteProject, type Project } from "../api";
+import { useAuth } from "./AuthContext";
 
 const STORAGE_KEY = "selectedScope";
 
@@ -27,6 +28,8 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     }
   });
 
+  const { user } = useAuth();
+
   const refreshProjects = useCallback(async () => {
     const list = await listProjects();
     setProjects(list);
@@ -34,14 +37,19 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshProjects().then((list) => {
-      // If the saved scope is a project that no longer exists, reset to "all"
-      if (scope !== "all" && scope !== "core" && !list.some((p) => p.name === scope)) {
-        setScopeState("all");
-        localStorage.removeItem(STORAGE_KEY);
-      }
-    });
-  }, []);
+    if (user) {
+      refreshProjects().then((list) => {
+        // If the saved scope is a project that no longer exists, reset to "all"
+        if (scope !== "all" && scope !== "core" && !list.some((p) => p.name === scope)) {
+          setScopeState("all");
+          localStorage.removeItem(STORAGE_KEY);
+        }
+      });
+    } else {
+      setProjects([]);
+      setScopeState("core");
+    }
+  }, [user]);
 
   const setScope = useCallback((s: Scope) => {
     setScopeState(s);

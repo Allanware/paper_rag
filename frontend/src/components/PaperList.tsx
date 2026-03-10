@@ -1,7 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
+import { useLocation } from "react-router-dom";
 import Markdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { listPapers, deletePaper, type PaperInfo } from "../api";
+import MemberList from "./MemberList";
 
 type SortKey = "paper_title" | "paper_year";
 type SortDir = "asc" | "desc";
@@ -77,6 +79,8 @@ export default function PaperList({ scope }: { scope: string }) {
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [membersProject, setMembersProject] = useState<string | null>(null);
+  const location = useLocation();
 
   const load = () => {
     const opts =
@@ -86,7 +90,7 @@ export default function PaperList({ scope }: { scope: string }) {
     listPapers(opts).then(setPapers);
   };
 
-  useEffect(() => { load(); }, [scope]);
+  useEffect(() => { load(); }, [scope, location.key]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -176,7 +180,17 @@ export default function PaperList({ scope }: { scope: string }) {
             <span className="count">
               ({section.papers.length})
             </span>
+            {section.name !== "Core Library" && (
+              <button className="members-btn" onClick={() =>
+                setMembersProject(membersProject === section.name ? null : section.name)
+              }>
+                Members
+              </button>
+            )}
           </h3>
+          {membersProject === section.name && (
+            <MemberList project={section.name} onClose={() => setMembersProject(null)} />
+          )}
           <PaperTable
             papers={section.papers}
             sortKey={sortKey}
