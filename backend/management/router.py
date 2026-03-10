@@ -185,13 +185,38 @@ async def delete_paper(paper_id: str, user: dict = Depends(get_current_user)):
     store = get_store()
     log = get_ingestion_log()
     pm = get_project_manager()
+    db = get_auth_db()
 
     papers = store.list_papers()
     paper_doi = None
+    paper_group = None
     for p in papers:
         if p["paper_id"] == paper_id:
             paper_doi = p.get("paper_doi", "")
+            paper_group = p.get("group", "")
             break
+
+    if paper_doi is None:
+        raise HTTPException(status_code=404, detail="Paper not found")
+
+    # Authorization: admin can delete anything, otherwise check scope
+    if not user.get("is_admin"):
+        is_core = paper_group == "Core Library" if paper_group else bool(
+            get_catalog().get(paper_doi) if paper_doi else False
+        )
+        if is_core:
+            raise HTTPException(status_code=403, detail="Only admin can delete core papers")
+        else:
+            # Project paper — check membership in at least one project that has it
+            authorized = False
+            for proj in pm.list_all():
+                proj_dois = pm.get_paper_dois(proj["name"])
+                if paper_doi and paper_doi.lower().strip() in [d.lower().strip() for d in proj_dois]:
+                    if db.is_project_member(proj["name"], user["sub"]):
+                        authorized = True
+                        break
+            if not authorized:
+                raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
 
     count = store.delete_paper(paper_id)
 
