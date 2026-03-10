@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import backend.config
+from backend.auth.router import router as auth_router
 from backend.ingestion.router import router as ingest_router
 from backend.retrieval.router import router as retrieval_router
 from backend.management.router import router as management_router
@@ -37,6 +38,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
 app.include_router(ingest_router)
 app.include_router(retrieval_router)
 app.include_router(management_router)
