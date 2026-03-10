@@ -622,6 +622,51 @@ button {
   color: #92400e;
 }
 
+/* ── Bib Import Results ──────────────────────────────────────────── */
+.bib-results {
+  margin-top: 1.25rem;
+}
+.bib-results h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--gray-700);
+  margin-bottom: 0.5rem;
+}
+.bib-results-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.bib-results-table th {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  font-weight: 600;
+  color: var(--gray-500);
+  border-bottom: 2px solid var(--gray-200);
+}
+.bib-results-table td {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--gray-100);
+  color: var(--gray-700);
+}
+.bib-results-table td:first-child {
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.chip-ok    { background: #dcfce7; color: #166534; }
+.chip-dup   { background: #fef9c3; color: #854d0e; }
+.chip-error { background: #fee2e2; color: #991b1b; }
+.chip-skip  { background: var(--gray-100); color: var(--gray-500); }
+
 /* ── Paper Table ─────────────────────────────────────────────────── */
 .paper-table {
   width: 100%;

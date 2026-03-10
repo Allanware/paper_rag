@@ -62,6 +62,12 @@ export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean 
 export const addByDoi = (doi: string, opts?: { project?: string; core?: boolean }) =>
   api.post("/papers/doi", { doi, project: opts?.core ? undefined : opts?.project, core: opts?.core }).then((r) => r.data);
 
+export const parseBib = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return api.post<{ entries: { title: string; doi: string | null; authors: string; year: string }[] }>("/papers/bib", form).then((r) => r.data);
+};
+
 export const listPapers = (opts?: { project?: string; scope?: string }) => {
   const params: Record<string, string> = {};
   if (opts?.project) params.project = opts.project;

@@ -4,6 +4,7 @@ import logging
 import uuid
 from pathlib import Path
 
+import bibtexparser
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 import backend.config
@@ -300,6 +301,8 @@ async def upload_pdf(
     force: bool = Query(False),
     user: dict = Depends(get_current_user),
 ):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are accepted")
     db = get_auth_db()
     if core and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
@@ -357,3 +360,31 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     result = await _ingest_pdf(pdf_path, project=project, doi=doi, force=force)
     _route_paper(result, project=project, core=core)
     return result
+
+
+@router.post("/bib")
+async def parse_bib(
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """Parse a .bib file and return the list of entries with their DOIs."""
+    if not file.filename or not file.filename.endswith(".bib"):
+        raise HTTPException(status_code=400, detail="Only .bib files are accepted")
+
+    content = (await file.read()).decode("utf-8", errors="replace")
+    bib_db = bibtexparser.loads(content)
+
+    entries: list[dict] = []
+    for entry in bib_db.entries:
+        raw_doi = entry.get("doi", "")
+        doi = extract_doi(raw_doi)
+        title = entry.get("title", entry.get("ID", "Unknown"))
+        title = title.replace("{", "").replace("}", "")
+        entries.append({
+            "title": title,
+            "doi": doi or None,
+            "authors": entry.get("author", ""),
+            "year": entry.get("year", ""),
+        })
+
+    return {"entries": entries}
