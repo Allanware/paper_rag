@@ -7,6 +7,7 @@ import LibraryPage from "./pages/LibraryPage";
 import ProjectsPage from "./pages/ProjectsPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import AdminPage from "./pages/AdminPage";
 
 function Shell() {
   const { user, logout } = useAuth();
@@ -18,6 +19,7 @@ function Shell() {
         {user && <NavLink to="/upload">Upload</NavLink>}
         {user && <NavLink to="/library">Library</NavLink>}
         {user && <NavLink to="/projects">Projects</NavLink>}
+        {user?.is_admin && <NavLink to="/admin">Admin</NavLink>}
         {user ? (
           <div className="user-header">
             <span>{user.username}</span>
@@ -35,6 +37,7 @@ function Shell() {
         <Route path="/upload" element={user ? <UploadPage /> : <Navigate to="/login" />} />
         <Route path="/library" element={user ? <LibraryPage /> : <Navigate to="/login" />} />
         <Route path="/projects" element={user ? <ProjectsPage /> : <Navigate to="/login" />} />
+        <Route path="/admin" element={user?.is_admin ? <AdminPage /> : <Navigate to="/" />} />
         <Route path="/login" element={user ? <Navigate to="/" /> : <LoginPage />} />
         <Route path="/register" element={user ? <Navigate to="/" /> : <RegisterPage />} />
       </Routes>

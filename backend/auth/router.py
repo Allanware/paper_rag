@@ -3,10 +3,10 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Depends, status
 from pydantic import BaseModel
 
-from backend.auth.dependencies import get_current_user
+from backend.auth.dependencies import get_current_user, require_admin
 from backend.auth.tokens import create_token
 from backend.config import settings
-from backend.ingestion.dependencies import get_auth_db
+from backend.ingestion.dependencies import get_auth_db, get_project_manager
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -56,3 +56,33 @@ def list_users(user: dict = Depends(get_current_user)):
     if user.get("is_admin"):
         return users
     return [{"id": u["id"], "username": u["username"]} for u in users]
+
+
+@router.delete("/users/{user_id}")
+def delete_user(user_id: int, admin: dict = Depends(require_admin)):
+    db = get_auth_db()
+    target = db.get_user(user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target["id"] == admin["sub"]:
+        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    if target["is_admin"]:
+        raise HTTPException(status_code=400, detail="Cannot delete another admin")
+
+    # Handle projects where user is creator
+    pm = get_project_manager()
+    deleted_projects: list[str] = []
+    for project_name in db.get_created_projects(user_id):
+        members = db.list_project_members(project_name)
+        other_members = [m for m in members if m["id"] != user_id]
+        if other_members:
+            # Transfer creator to earliest member
+            db.transfer_creator(project_name, other_members[0]["id"])
+        else:
+            # No members left — delete the project
+            pm.delete(project_name)
+            db.delete_project_members(project_name)
+            deleted_projects.append(project_name)
+
+    db.delete_user(user_id)
+    return {"deleted_user_id": user_id, "deleted_projects": deleted_projects}
