@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import logging
 
 import backend.config
+from backend.auth.database import AuthDB
 from backend.ingestion.bm25_index import BM25Index
 from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.embedder import Embedder
@@ -11,6 +14,7 @@ from backend.management.projects import ProjectManager
 
 logger = logging.getLogger(__name__)
 
+_auth_db: AuthDB | None = None
 _embedder: Embedder | None = None
 _store: DocumentStore | None = None
 _bm25_index: BM25Index | None = None
@@ -19,6 +23,13 @@ _reranker_failed: bool = False
 _ingestion_log: IngestionLog | None = None
 _catalog: PaperCatalog | None = None
 _project_manager: ProjectManager | None = None
+
+
+def get_auth_db() -> AuthDB:
+    global _auth_db
+    if _auth_db is None:
+        _auth_db = AuthDB(backend.config.settings.users_db_path)
+    return _auth_db
 
 
 def get_embedder() -> Embedder:
@@ -86,7 +97,8 @@ def get_project_manager() -> ProjectManager:
 
 
 def reset():
-    global _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
+    global _auth_db, _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
+    _auth_db = None
     _embedder = None
     _store = None
     _bm25_index = None
