@@ -36,6 +36,11 @@ def _normalize_key(key: str) -> str:
     return key
 
 
+def _extract_cited_keys(answer: str) -> set[str]:
+    """Extract all [Author et al., Year] citation keys from the answer."""
+    return set(re.findall(r"\[([^\]]+?,\s*\d{4})\]", answer))
+
+
 def _build_score_map(results: list[SearchResult]) -> dict[str, float]:
     """Map normalized citation key → best reranker score across chunks."""
     scores: dict[str, float] = {}
@@ -97,4 +102,23 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
     score_map = _build_score_map(results)
     final_answer = _inject_scores(verified_answer, score_map)
 
-    return {"answer": final_answer, "references": []}
+    # Build structured references for cited papers
+    cited_keys = _extract_cited_keys(final_answer)
+    paper_best: dict[str, dict] = {}
+    for r in results:
+        meta = r.metadata
+        raw_key = meta.get("paper_authors", "")
+        if raw_key not in cited_keys:
+            continue
+        pid = meta.get("paper_id", "")
+        if pid not in paper_best or r.score > paper_best[pid]["relevance_score"]:
+            paper_best[pid] = {
+                "citation_key": raw_key,
+                "title": meta.get("paper_title", ""),
+                "section": meta.get("section_path", ""),
+                "summary": r.text[:300],
+                "paper_id": pid,
+                "relevance_score": r.score,
+            }
+
+    return {"answer": final_answer, "references": list(paper_best.values())}
