@@ -120,13 +120,34 @@ export default function ProjectsPage() {
     }
   };
 
-  const handleRemoveMember = async (projectName: string, userId: number) => {
+  const handleRemoveMember = async (projectName: string, userId: number, newCreatorId?: number) => {
     setError("");
     try {
-      await api.removeMember(projectName, userId);
+      const result = await api.removeMember(projectName, userId, newCreatorId);
+      if (result.project_deleted) {
+        removeProjectColor(projectName);
+        setSelectedNodeId(null);
+        refreshProjects();
+        return;
+      }
       await loadAll();
     } catch (err: any) {
       setError(err.response?.data?.detail || "Failed to remove member");
+    }
+  };
+
+  const handleTransferCreator = async (projectName: string, newCreatorId: number) => {
+    setError("");
+    try {
+      const result = await api.transferCreator(projectName, newCreatorId);
+      if (result.caller_removed) {
+        setSelectedNodeId(null);
+        refreshProjects();
+        return;
+      }
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.detail || "Failed to transfer creator");
     }
   };
 
@@ -207,11 +228,13 @@ export default function ProjectsPage() {
               selectedNodeId={selectedNodeId}
               projects={projectData}
               allUsers={allUsers}
+              currentUserId={user.id}
               isAdmin={user.is_admin}
               colorMap={colorMap}
               onColorChange={handleColorChange}
               onAddMember={handleAddMember}
               onRemoveMember={handleRemoveMember}
+              onTransferCreator={handleTransferCreator}
               onDeleteProject={handleDeleteProject}
               onClose={() => setSelectedNodeId(null)}
             />

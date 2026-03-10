@@ -19,6 +19,10 @@ class AddMemberRequest(BaseModel):
     username: str
 
 
+class TransferCreatorRequest(BaseModel):
+    new_creator_id: int
+
+
 def _format_authors(authors_raw) -> str:
     if isinstance(authors_raw, list):
         if len(authors_raw) == 0:
@@ -260,10 +264,49 @@ async def add_member(name: str, req: AddMemberRequest, user: dict = Depends(get_
     return {"added": req.username}
 
 
+@router.post("/projects/{name}/transfer")
+async def transfer_creator(name: str, req: TransferCreatorRequest, user: dict = Depends(get_current_user)):
+    """Creator picks a new creator and leaves the project. Admin can also transfer."""
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Only the project creator or admin can transfer")
+    if not db.is_project_member(name, req.new_creator_id):
+        raise HTTPException(status_code=400, detail="New creator must be an existing member")
+    caller_is_creator = db.is_project_creator(name, user["sub"])
+    db.transfer_creator(name, req.new_creator_id)
+    # Creator stepping down: remove them from the project
+    if caller_is_creator and not user.get("is_admin"):
+        db.remove_project_member(name, user["sub"])
+    new_creator = db.get_user(req.new_creator_id)
+    return {"new_creator": new_creator["username"], "caller_removed": caller_is_creator and not user.get("is_admin")}
+
+
 @router.delete("/projects/{name}/members/{user_id}")
-async def remove_member(name: str, user_id: int, user: dict = Depends(get_current_user)):
+async def remove_member(name: str, user_id: int, new_creator_id: int | None = None, user: dict = Depends(get_current_user)):
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can remove members")
+
+    # Creator cannot kick themselves — they must delete the project instead
+    if db.is_project_creator(name, user_id) and user["sub"] == user_id:
+        raise HTTPException(status_code=400, detail="Creator cannot remove themselves. Delete the project instead.")
+
+    # Kicking the creator (only admin can reach here) — transfer or delete
+    if db.is_project_creator(name, user_id):
+        db.remove_project_member(name, user_id)
+        members = db.list_project_members(name)
+        if members:
+            # Use admin's choice if valid, otherwise fall back to earliest member
+            chosen = next((m for m in members if m["id"] == new_creator_id), None) if new_creator_id else None
+            new_creator = chosen or members[0]
+            db.transfer_creator(name, new_creator["id"])
+            return {"removed": user_id, "new_creator": new_creator["username"]}
+        else:
+            # No members left — delete the project entirely
+            pm = get_project_manager()
+            pm.delete(name)
+            db.delete_project_members(name)
+            return {"removed": user_id, "project_deleted": True}
+
     db.remove_project_member(name, user_id)
     return {"removed": user_id}

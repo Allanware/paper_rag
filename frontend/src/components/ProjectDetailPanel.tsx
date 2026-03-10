@@ -25,11 +25,13 @@ interface Props {
   selectedNodeId: string;
   projects: ProjectWithMembers[];
   allUsers: UserInfo[];
+  currentUserId: number;
   isAdmin: boolean;
   colorMap: Record<string, NodeColor>;
   onColorChange: (project: string, color: NodeColor) => void;
   onAddMember: (project: string, username: string) => Promise<void>;
-  onRemoveMember: (project: string, userId: number) => Promise<void>;
+  onRemoveMember: (project: string, userId: number, newCreatorId?: number) => Promise<void>;
+  onTransferCreator: (project: string, newCreatorId: number) => Promise<void>;
   onDeleteProject: (name: string) => void;
   onClose: () => void;
 }
@@ -38,16 +40,20 @@ export default function ProjectDetailPanel({
   selectedNodeId,
   projects,
   allUsers,
+  currentUserId,
   isAdmin,
   colorMap,
   onColorChange,
   onAddMember,
   onRemoveMember,
+  onTransferCreator,
   onDeleteProject,
   onClose,
 }: Props) {
   const [selectedUserId, setSelectedUserId] = useState<number | "">("");
   const [adding, setAdding] = useState(false);
+  const [transferPicker, setTransferPicker] = useState<{ creatorId: number; candidates: Member[] } | null>(null);
+  const [transferTarget, setTransferTarget] = useState<number | "">("");
 
   const colonIdx = selectedNodeId.indexOf(":");
   const type = selectedNodeId.slice(0, colonIdx);
@@ -102,11 +108,54 @@ export default function ProjectDetailPanel({
         )}
 
         <h4 className="detail-panel-section">Members</h4>
+
+        {transferPicker && (
+          <div className="creator-transfer">
+            <p>{proj.isCreator ? "Transfer creator role to:" : "Choose the new creator:"}</p>
+            <select
+              value={transferTarget}
+              onChange={(e) => setTransferTarget(e.target.value ? Number(e.target.value) : "")}
+            >
+              <option value="">Select member...</option>
+              {transferPicker.candidates.map((m) => (
+                <option key={m.id} value={m.id}>{m.username}</option>
+              ))}
+            </select>
+            <div className="creator-transfer-actions">
+              <button
+                disabled={transferTarget === ""}
+                onClick={async () => {
+                  if (transferTarget === "") return;
+                  if (proj.isCreator) {
+                    await onTransferCreator(proj.name, transferTarget);
+                  } else {
+                    await onRemoveMember(proj.name, transferPicker.creatorId, transferTarget);
+                  }
+                  setTransferPicker(null);
+                  setTransferTarget("");
+                }}
+              >Confirm</button>
+              <button onClick={() => { setTransferPicker(null); setTransferTarget(""); }}>Cancel</button>
+            </div>
+          </div>
+        )}
+
         <ul className="member-list">
           {proj.members.map((m) => (
             <li key={m.id} className="member-item">
-              <span className="member-username">{m.username}</span>
+              <span className={`member-username${m.id === currentUserId ? " member-username--current" : ""}`}>{m.username}</span>
               {m.is_creator && <span className="member-role">creator</span>}
+              {m.is_creator && proj.isCreator && m.id === currentUserId && proj.members.length > 1 && (
+                <button
+                  className="step-down-inline-btn"
+                  onClick={() => {
+                    const candidates = proj.members.filter((c) => c.id !== currentUserId);
+                    setTransferPicker({ creatorId: currentUserId, candidates });
+                  }}
+                >
+                  Transfer &amp; Leave
+                </button>
+              )}
               {m.is_admin && <span className="admin-badge">admin</span>}
               {canManage && !m.is_creator && (
                 <button
@@ -116,9 +165,27 @@ export default function ProjectDetailPanel({
                   &times;
                 </button>
               )}
+              {isAdmin && m.is_creator && m.id !== currentUserId && (
+                <button
+                  className="member-remove"
+                  onClick={() => {
+                    const candidates = proj.members.filter((c) => c.id !== m.id);
+                    if (candidates.length === 0) {
+                      if (confirm("No other members. This will delete the project. Continue?")) {
+                        onRemoveMember(proj.name, m.id);
+                      }
+                    } else {
+                      setTransferPicker({ creatorId: m.id, candidates });
+                    }
+                  }}
+                >
+                  &times;
+                </button>
+              )}
             </li>
           ))}
         </ul>
+
 
         {canManage && availableUsers.length > 0 && (
           <div className="member-add">

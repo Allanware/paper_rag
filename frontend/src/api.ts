@@ -99,5 +99,13 @@ export const listMembers = (project: string) =>
 export const addMember = (project: string, username: string) =>
   api.post(`/projects/${project}/members`, { username }).then(r => r.data);
 
-export const removeMember = (project: string, userId: number) =>
-  api.delete(`/projects/${project}/members/${userId}`).then(r => r.data);
+export const removeMember = (project: string, userId: number, newCreatorId?: number) =>
+  api.delete(`/projects/${project}/members/${userId}`, {
+    params: newCreatorId != null ? { new_creator_id: newCreatorId } : undefined,
+  }).then(r => r.data);
+
+export const transferCreator = (project: string, newCreatorId: number) =>
+  api.post(`/projects/${project}/transfer`, { new_creator_id: newCreatorId }).then(r => r.data);
+
+export const deleteUser = (userId: number) =>
+  api.delete(`/auth/users/${userId}`).then(r => r.data);
