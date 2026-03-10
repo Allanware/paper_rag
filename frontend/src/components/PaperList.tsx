@@ -1,7 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
+import { useLocation } from "react-router-dom";
 import Markdown from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import { listPapers, deletePaper, type PaperInfo } from "../api";
+import MemberList from "./MemberList";
 
 type SortKey = "paper_title" | "paper_year";
 type SortDir = "asc" | "desc";
@@ -73,20 +75,21 @@ function PaperTable({
   );
 }
 
-export default function PaperList({ scope }: { scope: string }) {
+export default function PaperList({ scope, isAdmin = false }: { scope: string; isAdmin?: boolean }) {
   const [papers, setPapers] = useState<PaperInfo[]>([]);
   const [sortKey, setSortKey] = useState<SortKey>("paper_year");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [membersProject, setMembersProject] = useState<string | null>(null);
+  const location = useLocation();
 
   const load = () => {
     const opts =
-      scope === "all" ? {} :
       scope === "core" ? { scope: "core" } :
       { project: scope };
     listPapers(opts).then(setPapers);
   };
 
-  useEffect(() => { load(); }, [scope]);
+  useEffect(() => { load(); }, [scope, location.key]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -115,7 +118,7 @@ export default function PaperList({ scope }: { scope: string }) {
     // Determine section order based on scope
     const ordered: { name: string; papers: PaperInfo[] }[] = [];
 
-    if (scope !== "all" && scope !== "core") {
+    if (scope !== "core") {
       // Project view: project papers first, then Core Library
       const projectPapers = groups.get(scope);
       if (projectPapers) {
@@ -146,9 +149,8 @@ export default function PaperList({ scope }: { scope: string }) {
   // - "core" view: delete on core papers
   // - project view: delete only on project-level papers (not core section)
   const canDelete = (sectionName: string) => {
-    if (scope === "all") return false;
-    if (scope === "core") return true;
-    // Project view: only the project's own section
+    if (scope === "core") return isAdmin;
+    // Project view: only the project's own section (not core section)
     return sectionName === scope;
   };
 
@@ -176,7 +178,17 @@ export default function PaperList({ scope }: { scope: string }) {
             <span className="count">
               ({section.papers.length})
             </span>
+            {section.name !== "Core Library" && (
+              <button className="members-btn" onClick={() =>
+                setMembersProject(membersProject === section.name ? null : section.name)
+              }>
+                Members
+              </button>
+            )}
           </h3>
+          {membersProject === section.name && (
+            <MemberList project={section.name} onClose={() => setMembersProject(null)} />
+          )}
           <PaperTable
             papers={section.papers}
             sortKey={sortKey}

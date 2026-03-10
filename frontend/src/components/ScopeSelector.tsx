@@ -2,12 +2,7 @@ import { useState } from "react";
 import { useProject } from "../contexts/ProjectContext";
 
 
-interface Props {
-  /** Show "All Papers" chip (Library & Query use it, Upload does not) */
-  showAll?: boolean;
-}
-
-export default function ScopeSelector({ showAll = true }: Props) {
+export default function ScopeSelector({ hideCore = false }: { hideCore?: boolean }) {
   const { projects, scope, setScope, handleCreateProject, handleDeleteProject } = useProject();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -25,20 +20,14 @@ export default function ScopeSelector({ showAll = true }: Props) {
   return (
     <div className="scope-bar">
       <div className="scope-chips">
-        {showAll && (
+        {!hideCore && (
           <button
-            onClick={() => setScope("all")}
-            className={`chip${scope === "all" ? " active" : ""}`}
+            onClick={() => setScope("core")}
+            className={`chip${scope === "core" ? " active" : ""}`}
           >
-            All Papers
+            Core Library
           </button>
         )}
-        <button
-          onClick={() => setScope("core")}
-          className={`chip${scope === "core" ? " active" : ""}`}
-        >
-          Core Library
-        </button>
         {projects.map((p) => (
           <button
             key={p.name}

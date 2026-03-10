@@ -40,6 +40,7 @@ def generate_answer(question: str, results: list[SearchResult]) -> str:
     resp = client.messages.create(
         model=settings.llm_model,
         max_tokens=4096,
+        temperature=settings.llm_temperature,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": user_msg}],
     )

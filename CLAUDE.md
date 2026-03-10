@@ -49,6 +49,8 @@ See sub-directory CLAUDE.md files for details on each area:
 
 All settings via `.env` (loaded by pydantic-settings). See `backend/CLAUDE.md` for the full variable list.
 
+Auth settings: `JWT_SECRET` (required), `ADMIN_USERNAME`, `ADMIN_PASSWORD` in `.env`.
+
 ## Common tasks
 
 **Add a paper by DOI (to a project):**

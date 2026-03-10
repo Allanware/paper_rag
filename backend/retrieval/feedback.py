@@ -81,6 +81,7 @@ def self_feedback_loop(
             resp = client.messages.create(
                 model=settings.llm_model,
                 max_tokens=512,
+                temperature=settings.llm_temperature,
                 messages=[{
                     "role": "user",
                     "content": FEEDBACK_PROMPT.format(question=question, answer=answer),

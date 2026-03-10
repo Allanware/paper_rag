@@ -12,7 +12,20 @@ ingestion/           # PDF parsing, chunking, embedding, storage (see ingestion/
 retrieval/           # 5-stage query pipeline (see retrieval/CLAUDE.md)
 management/          # Project/paper CRUD (see management/CLAUDE.md)
 telegram/            # Telegram bot (see telegram/CLAUDE.md)
+auth/                # Authentication & authorization (see above)
 ```
+
+## Authentication
+
+JWT + SQLite auth system in `auth/` subpackage:
+
+- `auth/database.py` — SQLite user/membership store (`data/users.db`)
+- `auth/tokens.py` — JWT create/decode (7-day expiry, HS256)
+- `auth/dependencies.py` — FastAPI deps: `get_current_user`, `get_optional_user`, `require_admin`
+- `auth/router.py` — `/auth/register`, `/auth/login`, `/auth/me`
+
+Admin seeded on startup from `ADMIN_USERNAME` + `ADMIN_PASSWORD` env vars.
+Telegram bot is disabled (will be re-integrated later).
 
 ## Conventions
 
@@ -35,7 +48,9 @@ All settings via `.env` (loaded by pydantic-settings in `config.py`):
 | `ANTHROPIC_BASE_URL` | Custom API endpoint (proxy) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token |
 | `TELEGRAM_ALLOWED_USER_IDS` | JSON list of allowed Telegram user IDs |
-| `LLM_MODEL` | Model name (default: `claude-sonnet-4-6`) |
+| `LLM_MODEL` | Model name for generation and feedback (default: `claude-sonnet-4-6`) |
+| `VERIFIER_MODEL` | Model for citation verification (default: `claude-haiku-4-5-20251001`) |
+| `LLM_TEMPERATURE` | LLM temperature for generation/feedback/verification (default: `0.1`) |
 | `EMBEDDING_MODEL` | Embedding model (default: `BAAI/bge-m3`) |
 | `RERANKER_MODEL` | Reranker model (default: `BAAI/bge-reranker-v2-m3`) |
 | `CROSSREF_EMAIL` | Email for Crossref API polite pool |
@@ -43,6 +58,9 @@ All settings via `.env` (loaded by pydantic-settings in `config.py`):
 | `FEEDBACK_TOP_K` | Chunks retrieved per gap query in feedback (default: `5`) |
 | `PARSE_TIMEOUT` | PDF parsing timeout in seconds (default: `120`) |
 | `DATA_DIR` | Root data directory (default: `./data`) |
+| `JWT_SECRET` | JWT signing secret (required for auth) |
+| `ADMIN_USERNAME` | Admin account username (default: `admin`) |
+| `ADMIN_PASSWORD` | Admin account password (hashed on startup) |
 
 `get_anthropic_client()` handles both direct API key and proxy auth token. `base_url` is always added if set. For credentials, `auth_token` takes precedence over `api_key` regardless of `base_url`.
 
@@ -53,6 +71,7 @@ data/
   core_papers.json     # Core papers (discovered + manually added with core=true)
   ingestion_log.json   # Per-DOI ingestion outcomes (success/failed/partial)
   bm25_index.json      # BM25 lexical search index
+  users.db             # SQLite user & membership database
   chroma/              # ChromaDB vector store
   raw/                 # PDF cache (all papers, named {doi}.pdf; deleted on paper removal)
     backbone/          # Downloaded PDFs (backbone papers)

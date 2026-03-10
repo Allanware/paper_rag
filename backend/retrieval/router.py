@@ -1,8 +1,12 @@
+from __future__ import annotations
+
 import re
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from backend.auth.dependencies import get_optional_user
+from backend.ingestion.dependencies import get_auth_db
 from backend.models import SearchResult
 from backend.retrieval.search import retrieve
 from backend.retrieval.generator import generate_answer
@@ -30,6 +34,11 @@ def _normalize_key(key: str) -> str:
     key = re.sub(r"\s+", " ", key.strip())
     key = key.replace(" and ", " & ")
     return key
+
+
+def _extract_cited_keys(answer: str) -> set[str]:
+    """Extract all [Author et al., Year] citation keys from the answer."""
+    return set(re.findall(r"\[([^\]]+?,\s*\d{4})\]", answer))
 
 
 def _build_score_map(results: list[SearchResult]) -> dict[str, float]:
@@ -65,7 +74,13 @@ def _inject_scores(answer: str, score_map: dict[str, float]) -> str:
 
 
 @router.post("/query")
-async def query(req: QueryRequest):
+async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user)):
+    if req.project:
+        if user is None:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        db = get_auth_db()
+        if not user.get("is_admin") and not db.is_project_member(req.project, user["sub"]):
+            raise HTTPException(status_code=403, detail="Not a member of this project")
     # Stage 1-2: Hybrid retrieval + reranking
     results = retrieve(req.question, top_k=req.top_k, project=req.project, core_only=req.core_only)
 
@@ -87,4 +102,23 @@ async def query(req: QueryRequest):
     score_map = _build_score_map(results)
     final_answer = _inject_scores(verified_answer, score_map)
 
-    return {"answer": final_answer, "references": []}
+    # Build structured references for cited papers
+    cited_keys = _extract_cited_keys(final_answer)
+    paper_best: dict[str, dict] = {}
+    for r in results:
+        meta = r.metadata
+        raw_key = meta.get("paper_authors", "")
+        if raw_key not in cited_keys:
+            continue
+        pid = meta.get("paper_id", "")
+        if pid not in paper_best or r.score > paper_best[pid]["relevance_score"]:
+            paper_best[pid] = {
+                "citation_key": raw_key,
+                "title": meta.get("paper_title", ""),
+                "section": meta.get("section_path", ""),
+                "summary": r.text[:300],
+                "paper_id": pid,
+                "relevance_score": r.score,
+            }
+
+    return {"answer": final_answer, "references": list(paper_best.values())}

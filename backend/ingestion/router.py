@@ -4,11 +4,12 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 import backend.config
+from backend.auth.dependencies import get_current_user
 from backend.ingestion.chunker import chunk_sections
-from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, get_store
+from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
 from backend.ingestion.metadata import extract_doi, resolve_doi
 from backend.ingestion.parser import extract_doi_from_raw_pdf, parse_pdf
 from backend.ingestion.pdf_fetcher import fetch_pdf_for_doi
@@ -297,7 +298,13 @@ async def upload_pdf(
     project: str | None = Query(None),
     core: bool = Query(False),
     force: bool = Query(False),
+    user: dict = Depends(get_current_user),
 ):
+    db = get_auth_db()
+    if core and not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only admin can add to core library")
+    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+        raise HTTPException(status_code=403, detail="Not a member of this project")
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
     dest = backend.config.settings.raw_dir / file.filename
     content = await file.read()
@@ -329,11 +336,16 @@ async def upload_pdf(
 
 
 @router.post("/doi")
-async def add_by_doi(body: dict):
+async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     doi_input = body.get("doi", "")
     project = body.get("project")
     core = body.get("core", False)
     force = body.get("force", False)
+    db = get_auth_db()
+    if core and not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only admin can add to core library")
+    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+        raise HTTPException(status_code=403, detail="Not a member of this project")
     doi = extract_doi(doi_input)
     if not doi:
         return {"error": "Invalid DOI"}

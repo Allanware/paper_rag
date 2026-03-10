@@ -2,6 +2,17 @@ import axios from "axios";
 
 const api = axios.create({ baseURL: "/" });
 
+// Attach auth token to every request
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem("auth_token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+export default api;
+
 export interface Reference {
   citation_key: string;
   title: string;
@@ -69,3 +80,32 @@ export const createProject = (name: string, description = "") =>
 
 export const deleteProject = (name: string) =>
   api.delete(`/projects/${name}`).then((r) => r.data);
+
+// Auth
+export const loginUser = (username: string, password: string) =>
+  api.post("/auth/login", { username, password }).then(r => r.data);
+
+export const registerUser = (username: string, password: string) =>
+  api.post("/auth/register", { username, password }).then(r => r.data);
+
+export const getMe = () => api.get("/auth/me").then(r => r.data);
+
+export const listUsers = () => api.get("/auth/users").then(r => r.data);
+
+// Members
+export const listMembers = (project: string) =>
+  api.get(`/projects/${project}/members`).then(r => r.data);
+
+export const addMember = (project: string, username: string) =>
+  api.post(`/projects/${project}/members`, { username }).then(r => r.data);
+
+export const removeMember = (project: string, userId: number, newCreatorId?: number) =>
+  api.delete(`/projects/${project}/members/${userId}`, {
+    params: newCreatorId != null ? { new_creator_id: newCreatorId } : undefined,
+  }).then(r => r.data);
+
+export const transferCreator = (project: string, newCreatorId: number) =>
+  api.post(`/projects/${project}/transfer`, { new_creator_id: newCreatorId }).then(r => r.data);
+
+export const deleteUser = (userId: number) =>
+  api.delete(`/auth/users/${userId}`).then(r => r.data);

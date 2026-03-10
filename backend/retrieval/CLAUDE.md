@@ -27,7 +27,7 @@ Stage 4 — Self-Feedback Loop                      [REMOTE API, non-determinist
     default: 1 round (MAX_FEEDBACK_ROUNDS=0 to disable)
 
 Stage 5 — Citation Verification                   [REMOTE API, non-deterministic]
-  Claude via Anthropic API — single call
+  Claude Haiku via Anthropic API — single call (VERIFIER_MODEL)
     cross-checks each citation against raw chunk evidence
     removes unsupported citations
 ```

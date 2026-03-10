@@ -1,20 +1,23 @@
 import PaperList from "../components/PaperList";
 import { useProject } from "../contexts/ProjectContext";
+import { useAuth } from "../contexts/AuthContext";
 import ScopeSelector from "../components/ScopeSelector";
 
 export default function LibraryPage() {
   const { scope } = useProject();
+  const { user } = useAuth();
+
+  const effectiveScope = user ? scope : "core";
 
   const label =
-    scope === "all" ? "All Papers" :
-    scope === "core" ? "Core Library" :
-    `Project: ${scope}`;
+    effectiveScope === "core" ? "Core Library" :
+    `Project: ${effectiveScope}`;
 
   return (
     <div>
       <h1 className="page-title">{label}</h1>
-      <ScopeSelector />
-      <PaperList scope={scope} />
+      {user && <ScopeSelector />}
+      <PaperList scope={effectiveScope} isAdmin={!!user?.is_admin} />
     </div>
   );
 }
