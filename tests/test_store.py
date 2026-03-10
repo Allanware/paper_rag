@@ -135,6 +135,35 @@ def test_move_paper_to_core(tmp_path):
     assert "p1" in ids, "core papers are visible from project scope"
 
 
+def test_remove_project_from_paper(tmp_path):
+    """remove_project_from_paper should remove one project but keep others."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["chunk about FLIM"],
+        [_make_meta("p1", 0, ["project-x", "project-y"])],
+    )
+    updated = store.remove_project_from_paper("p1", "project-x")
+    assert updated == 1
+    # Paper should still be visible in project-y
+    results = store.search("FLIM", top_k=5, project="project-y")
+    assert any(r.metadata["paper_id"] == "p1" for r in results)
+    # Paper should NOT be visible in project-x-only search
+    results_x = store.search("FLIM", top_k=5, project="project-x")
+    ids_x = {r.metadata["paper_id"] for r in results_x}
+    assert "p1" not in ids_x
+
+
+def test_remove_project_from_paper_nonexistent(tmp_path):
+    """Removing a project that paper doesn't belong to should be a no-op."""
+    store = DocumentStore(chroma_dir=tmp_path / "chroma")
+    store.add_chunks(
+        ["chunk about FLIM"],
+        [_make_meta("p1", 0, ["project-x"])],
+    )
+    updated = store.remove_project_from_paper("p1", "project-z")
+    assert updated == 0
+
+
 def test_find_paper_by_doi_returns_projects(tmp_path):
     """find_paper_by_doi should include the projects list."""
     store = DocumentStore(chroma_dir=tmp_path / "chroma")

@@ -168,10 +168,16 @@ class DocumentStore:
         if not doi:
             return None
         try:
+            # Try exact match first, then lowercase for legacy mixed-case DOIs
             results = self._collection.get(
                 where={"paper_doi": doi},
                 include=["metadatas"],
             )
+            if not results["ids"] and doi != doi.lower():
+                results = self._collection.get(
+                    where={"paper_doi": doi.lower()},
+                    include=["metadatas"],
+                )
             if results["ids"]:
                 meta = results["metadatas"][0]
                 return {
@@ -203,6 +209,31 @@ class DocumentStore:
             if project not in projects:
                 new_meta = dict(meta)
                 new_meta["projects"] = projects + [project]
+                update_ids.append(chunk_id)
+                update_metas.append(new_meta)
+        if update_ids:
+            for i in range(0, len(update_ids), 500):
+                self._collection.update(
+                    ids=update_ids[i:i + 500],
+                    metadatas=update_metas[i:i + 500],
+                )
+        return len(update_ids)
+
+    def remove_project_from_paper(self, paper_id: str, project: str) -> int:
+        """Remove a project from all chunks of a paper. Returns number of updated chunks."""
+        results = self._collection.get(
+            where={"paper_id": paper_id},
+            include=["metadatas"],
+        )
+        if not results["ids"]:
+            return 0
+        update_ids = []
+        update_metas = []
+        for chunk_id, meta in zip(results["ids"], results["metadatas"]):
+            projects = meta.get("projects", [])
+            if project in projects:
+                new_meta = dict(meta)
+                new_meta["projects"] = [p for p in projects if p != project]
                 update_ids.append(chunk_id)
                 update_metas.append(new_meta)
         if update_ids:

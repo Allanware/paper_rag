@@ -123,8 +123,12 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
 
   const handleDelete = async (paperId: string) => {
     if (!confirm("Delete this paper and all its chunks?")) return;
-    await deletePaper(paperId);
-    load();
+    try {
+      await deletePaper(paperId);
+      load();
+    } catch (err: any) {
+      alert(err.response?.data?.detail || err.message || "Failed to delete paper");
+    }
   };
 
   // Group papers by their group field, ordered by section priority

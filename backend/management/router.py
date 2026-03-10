@@ -6,6 +6,7 @@ from pydantic import BaseModel
 import backend.config
 from backend.auth.dependencies import get_current_user, get_optional_user
 from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
+from backend.models import CORE_MARKER
 
 router = APIRouter(tags=["management"])
 
@@ -145,10 +146,37 @@ async def delete_project(name: str, user: dict = Depends(get_current_user)):
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
     pm = get_project_manager()
+    store = get_store()
+    log = get_ingestion_log()
+
+    # Clean up papers that belong to this project
+    project_dois = pm.get_paper_dois(name)
+    deleted_papers = 0
+    for doi in project_dois:
+        existing = store.find_paper_by_doi(doi)
+        if not existing:
+            continue
+        p = existing
+        projects = p.get("projects", [])
+        if projects == [name]:
+            # Paper only in this project — full delete
+            store.delete_paper(p["paper_id"])
+            doi = p.get("paper_doi", "")
+            if doi:
+                log.delete(doi)
+                doi_filename = doi.replace("/", "_") + ".pdf"
+                pdf_path = backend.config.settings.raw_dir / doi_filename
+                if pdf_path.exists():
+                    pdf_path.unlink()
+            deleted_papers += 1
+        else:
+            # Paper shared with other projects/core — just remove this project
+            store.remove_project_from_paper(p["paper_id"], name)
+
     deleted = pm.delete(name)
     if deleted:
         db.delete_project_members(name)
-    return {"deleted": deleted}
+    return {"deleted": deleted, "deleted_papers": deleted_papers}
 
 
 @router.get("/papers")
@@ -191,51 +219,76 @@ async def delete_paper(paper_id: str, user: dict = Depends(get_current_user)):
     pm = get_project_manager()
     db = get_auth_db()
 
+    # Find the paper and its project associations
     papers = store.list_papers()
     paper_doi = None
-    paper_group = None
     for p in papers:
         if p["paper_id"] == paper_id:
             paper_doi = p.get("paper_doi", "")
-            paper_group = p.get("group", "")
             break
 
     if paper_doi is None:
         raise HTTPException(status_code=404, detail="Paper not found")
 
+    existing = store.find_paper_by_doi(paper_doi) if paper_doi else None
+    paper_projects = existing.get("projects", []) if existing else []
+    is_core = CORE_MARKER in paper_projects
+    other_projects = [pp for pp in paper_projects if pp != CORE_MARKER]
+
     # Authorization: admin can delete anything, otherwise check scope
     if not user.get("is_admin"):
-        is_core = paper_group == "Core Library" if paper_group else bool(
-            get_catalog().get(paper_doi) if paper_doi else False
-        )
         if is_core:
             raise HTTPException(status_code=403, detail="Only admin can delete core papers")
+        # Project paper — check membership in at least one project that has it
+        authorized = False
+        for proj_name in other_projects:
+            if db.is_project_member(proj_name, user["sub"]):
+                authorized = True
+                break
+        if not authorized:
+            raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
+
+    if is_core or len(other_projects) > 1:
+        # Paper is in core or shared across multiple projects.
+        # Non-admin: remove from the user's project only.
+        # Admin deleting a core paper: full delete.
+        if is_core and user.get("is_admin"):
+            # Admin explicitly deleting a core paper — full delete
+            count = store.delete_paper(paper_id)
+            if paper_doi:
+                log.delete(paper_doi)
+                get_catalog().remove(paper_doi)
+                pm.remove_paper_from_all(paper_doi)
+                doi_filename = paper_doi.replace("/", "_") + ".pdf"
+                pdf_path = backend.config.settings.raw_dir / doi_filename
+                if pdf_path.exists():
+                    pdf_path.unlink()
+            return {"paper_id": paper_id, "deleted_chunks": count}
         else:
-            # Project paper — check membership in at least one project that has it
-            authorized = False
+            # Shared paper — find which project this user is removing it from
+            user_project = None
             for proj in pm.list_all():
                 proj_dois = pm.get_paper_dois(proj["name"])
                 if paper_doi and paper_doi.lower().strip() in [d.lower().strip() for d in proj_dois]:
                     if db.is_project_member(proj["name"], user["sub"]):
-                        authorized = True
+                        user_project = proj["name"]
                         break
-            if not authorized:
-                raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
-
-    count = store.delete_paper(paper_id)
-
-    if paper_doi:
-        log.delete(paper_doi)
-        get_catalog().remove(paper_doi)
-        pm.remove_paper_from_all(paper_doi)
-
-        # Remove PDF file from raw directory
-        doi_filename = paper_doi.replace("/", "_") + ".pdf"
-        pdf_path = backend.config.settings.raw_dir / doi_filename
-        if pdf_path.exists():
-            pdf_path.unlink()
-
-    return {"paper_id": paper_id, "deleted_chunks": count}
+            if user_project:
+                store.remove_project_from_paper(paper_id, user_project)
+                pm.remove_paper(user_project, paper_doi)
+            return {"paper_id": paper_id, "removed_from": user_project}
+    else:
+        # Paper only in one project — full delete
+        count = store.delete_paper(paper_id)
+        if paper_doi:
+            log.delete(paper_doi)
+            get_catalog().remove(paper_doi)
+            pm.remove_paper_from_all(paper_doi)
+            doi_filename = paper_doi.replace("/", "_") + ".pdf"
+            pdf_path = backend.config.settings.raw_dir / doi_filename
+            if pdf_path.exists():
+                pdf_path.unlink()
+        return {"paper_id": paper_id, "deleted_chunks": count}
 
 
 # -- Member management --
