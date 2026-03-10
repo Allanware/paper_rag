@@ -1,12 +1,8 @@
 from __future__ import annotations
 
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-
-# Cap MPS (Apple GPU) memory to 25% of system RAM to avoid swapping
-os.environ.setdefault("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "0.25")
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
