@@ -1457,6 +1457,10 @@ html {
     flex-direction: column;
   }
 
+  .graph-container {
+    width: 100%;
+  }
+
   .project-detail-panel {
     width: 100%;
   }
