@@ -45,4 +45,14 @@ def login(req: AuthRequest):
 
 @router.get("/me")
 def me(user: dict = Depends(get_current_user)):
-    return user
+    return {"id": user["sub"], "username": user["username"], "is_admin": user.get("is_admin", False)}
+
+
+@router.get("/users")
+def list_users(user: dict = Depends(get_current_user)):
+    """Any logged-in user sees all usernames (for member add). Admin also sees created_at."""
+    db = get_auth_db()
+    users = db.list_all_users()
+    if user.get("is_admin"):
+        return users
+    return [{"id": u["id"], "username": u["username"]} for u in users]

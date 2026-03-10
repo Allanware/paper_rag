@@ -43,8 +43,9 @@ def verify_citations(answer: str, results: list[SearchResult]) -> str:
     settings = backend.config.settings
     client = settings.get_anthropic_client()
     resp = client.messages.create(
-        model=settings.llm_model,
+        model=settings.verifier_model,
         max_tokens=4096,
+        temperature=settings.llm_temperature,
         messages=[{
             "role": "user",
             "content": VERIFY_PROMPT.format(answer=answer, evidence=evidence),

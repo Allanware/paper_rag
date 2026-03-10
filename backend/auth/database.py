@@ -157,6 +157,15 @@ class AuthDB:
         ).fetchall()
         return [r["project_name"] for r in rows]
 
+    def list_all_users(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT id, username, is_admin, created_at FROM users ORDER BY id",
+        ).fetchall()
+        return [
+            {"id": r["id"], "username": r["username"], "is_admin": bool(r["is_admin"]), "created_at": r["created_at"]}
+            for r in rows
+        ]
+
     def delete_project_members(self, project_name: str) -> None:
         self._conn.execute("DELETE FROM project_members WHERE project_name = ?", (project_name,))
         self._conn.commit()
