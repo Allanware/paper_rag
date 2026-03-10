@@ -77,3 +77,56 @@ async def test_admin_login(client):
     assert resp.status_code == 200
     data = resp.json()
     assert data["user"]["is_admin"] is True
+
+
+@pytest.mark.anyio
+async def test_me_returns_int_id(client):
+    reg = await client.post("/auth/register", json={"username": "frank", "password": "pw"})
+    token = reg.json()["token"]
+    resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert isinstance(data["id"], int)
+    assert data["username"] == "frank"
+    assert data["is_admin"] is False
+
+
+@pytest.mark.anyio
+async def test_users_unauthenticated(client):
+    resp = await client.get("/auth/users")
+    assert resp.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_users_as_regular_user(client):
+    # Register two regular users
+    r1 = await client.post("/auth/register", json={"username": "user_a", "password": "pw"})
+    await client.post("/auth/register", json={"username": "user_b", "password": "pw"})
+    token = r1.json()["token"]
+    resp = await client.get("/auth/users", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    users = resp.json()
+    assert len(users) >= 2
+    # Non-admin should only see id and username, not is_admin or created_at
+    for u in users:
+        assert "id" in u
+        assert "username" in u
+        assert "is_admin" not in u
+        assert "created_at" not in u
+
+
+@pytest.mark.anyio
+async def test_users_as_admin(client):
+    await client.post("/auth/register", json={"username": "user_c", "password": "pw"})
+    login = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = login.json()["token"]
+    resp = await client.get("/auth/users", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    users = resp.json()
+    assert len(users) >= 2
+    # Admin should see all fields
+    for u in users:
+        assert "id" in u
+        assert "username" in u
+        assert "is_admin" in u
+        assert "created_at" in u

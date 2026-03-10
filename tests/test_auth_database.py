@@ -120,3 +120,65 @@ def test_get_user_by_username(db):
     assert user is not None
     assert user["username"] == "alice"
     assert db.get_user_by_username("nobody") is None
+
+
+def test_transfer_creator(db):
+    alice = db.create_user("alice", "pw")
+    bob = db.create_user("bob", "pw")
+    db.add_project_member("proj", alice["id"], is_creator=True)
+    db.add_project_member("proj", bob["id"])
+    assert db.is_project_creator("proj", alice["id"]) is True
+    assert db.is_project_creator("proj", bob["id"]) is False
+    db.transfer_creator("proj", bob["id"])
+    assert db.is_project_creator("proj", alice["id"]) is False
+    assert db.is_project_creator("proj", bob["id"]) is True
+
+
+def test_list_all_users_empty(db):
+    assert db.list_all_users() == []
+
+
+def test_list_all_users(db):
+    db.create_user("alice", "pw")
+    db.create_user("bob", "pw")
+    db.seed_admin("admin", "pw")
+    users = db.list_all_users()
+    assert len(users) == 3
+    usernames = {u["username"] for u in users}
+    assert usernames == {"alice", "bob", "admin"}
+    # Verify field types
+    for u in users:
+        assert isinstance(u["id"], int)
+        assert isinstance(u["is_admin"], bool)
+        assert "created_at" in u
+        assert "password_hash" not in u
+    # Admin flag correct
+    admin = next(u for u in users if u["username"] == "admin")
+    assert admin["is_admin"] is True
+    non_admin = next(u for u in users if u["username"] == "alice")
+    assert non_admin["is_admin"] is False
+
+
+def test_delete_user(db):
+    user = db.create_user("alice", "pw")
+    assert db.get_user(user["id"]) is not None
+    db.delete_user(user["id"])
+    assert db.get_user(user["id"]) is None
+
+
+def test_delete_user_cascades_memberships(db):
+    user = db.create_user("alice", "pw")
+    db.add_project_member("proj", user["id"])
+    db.delete_user(user["id"])
+    assert db.list_project_members("proj") == []
+
+
+def test_get_created_projects(db):
+    alice = db.create_user("alice", "pw")
+    bob = db.create_user("bob", "pw")
+    db.add_project_member("proj1", alice["id"], is_creator=True)
+    db.add_project_member("proj2", alice["id"])
+    db.add_project_member("proj3", alice["id"], is_creator=True)
+    db.add_project_member("proj2", bob["id"], is_creator=True)
+    created = db.get_created_projects(alice["id"])
+    assert set(created) == {"proj1", "proj3"}
