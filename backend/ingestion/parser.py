@@ -15,6 +15,7 @@ _PdfHyperlink.model_fields["uri"].annotation = Optional[str]
 _PdfHyperlink.model_rebuild(force=True)
 
 from docling.datamodel.base_models import InputFormat
+from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
 from docling.datamodel.pipeline_options import (
     PdfPipelineOptions,
     TableFormerMode,
@@ -80,6 +81,9 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
     pipeline_options.table_structure_options = TableStructureOptions(
         do_cell_matching=True,
         mode=TableFormerMode.ACCURATE,
+    )
+    pipeline_options.accelerator_options = AcceleratorOptions(
+        device=AcceleratorDevice.MPS,
     )
 
     converter = DocumentConverter(

@@ -20,7 +20,7 @@ def extract_doi(text: str) -> str | None:
         # Strip concatenated words from PDF line-break artifacts (e.g. ".-The")
         doi = re.sub(r"(?<=[^A-Za-z])[.\-][A-Z][a-zA-Z]*$", "", doi)
         doi = doi.rstrip(".-")
-        return doi
+        return doi.lower()
     return None
 
 
