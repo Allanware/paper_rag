@@ -1,0 +1,616 @@
+"""Edge-case tests for authentication and access control.
+
+Covers token manipulation, boundary inputs, privilege escalation,
+cross-user access, and optional-auth behavior that the happy-path
+test suite does not exercise.
+"""
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+from httpx import AsyncClient, ASGITransport
+
+os.environ["JWT_SECRET"] = "test-secret"
+os.environ["ADMIN_USERNAME"] = "admin"
+os.environ["ADMIN_PASSWORD"] = "adminpw"
+
+from backend.auth.database import AuthDB
+from backend.auth.tokens import create_token, decode_token
+from backend.config import settings
+from backend.main import app
+
+
+# ---------------------------------------------------------------------------
+# Fixtures & helpers
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def client():
+    import backend.config
+    from backend.ingestion.dependencies import get_auth_db
+    if backend.config.settings.admin_password:
+        db = get_auth_db()
+        db.seed_admin(backend.config.settings.admin_username, backend.config.settings.admin_password)
+    transport = ASGITransport(app=app)
+    return AsyncClient(transport=transport, base_url="http://test")
+
+
+@pytest.fixture
+def db(tmp_path):
+    return AuthDB(tmp_path / "edge.db")
+
+
+async def _register(client, username, password="pw"):
+    resp = await client.post("/auth/register", json={"username": username, "password": password})
+    return resp.json()["token"]
+
+
+async def _admin_token(client):
+    resp = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    return resp.json()["token"]
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ===========================================================================
+# 1. TOKEN EDGE CASES
+# ===========================================================================
+
+class TestTokenEdgeCases:
+    def test_expired_token_rejected(self):
+        """A token whose exp is in the past must decode to None."""
+        from datetime import datetime, timedelta, timezone
+        from jose import jwt
+
+        exp = datetime.now(timezone.utc) - timedelta(seconds=10)
+        payload = {"sub": "1", "username": "alice", "is_admin": False, "exp": exp}
+        token = jwt.encode(payload, "test-secret", algorithm="HS256")
+        assert decode_token(token, secret="test-secret") is None
+
+    @pytest.mark.anyio
+    async def test_expired_token_401_on_me(self, client):
+        """Expired token should yield 401 on a protected endpoint."""
+        from datetime import datetime, timedelta, timezone
+        from jose import jwt
+
+        exp = datetime.now(timezone.utc) - timedelta(seconds=10)
+        payload = {"sub": "1", "username": "x", "is_admin": False, "exp": exp}
+        token = jwt.encode(payload, "test-secret", algorithm="HS256")
+        resp = await client.get("/auth/me", headers=_auth(token))
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_malformed_bearer_prefix(self, client):
+        """Using 'Basic' instead of 'Bearer' should be rejected."""
+        resp = await client.get("/auth/me", headers={"Authorization": "Basic abc123"})
+        assert resp.status_code in (401, 403)
+
+    @pytest.mark.anyio
+    async def test_empty_bearer_token(self, client):
+        """'Bearer ' with trailing space but no token."""
+        resp = await client.get("/auth/me", headers={"Authorization": "Bearer "})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_garbage_token(self, client):
+        """Random string as token yields 401."""
+        resp = await client.get("/auth/me", headers=_auth("not.a.jwt.at.all"))
+        assert resp.status_code == 401
+
+    def test_tampered_admin_flag_rejected(self):
+        """Modifying is_admin in a token without re-signing must fail decode."""
+        from jose import jwt
+
+        token = create_token(user_id=99, username="hacker", is_admin=False, secret="test-secret")
+        # Decode without verification, tamper, re-encode with WRONG key
+        payload = jwt.decode(token, "test-secret", algorithms=["HS256"])
+        payload["is_admin"] = True
+        tampered = jwt.encode(payload, "wrong-secret", algorithm="HS256")
+        assert decode_token(tampered, secret="test-secret") is None
+
+    def test_sub_type_coercion(self):
+        """sub is stored as str in JWT but decoded back to int."""
+        token = create_token(user_id=42, username="u", is_admin=False, secret="s")
+        payload = decode_token(token, secret="s")
+        assert isinstance(payload["sub"], int)
+        assert payload["sub"] == 42
+
+
+# ===========================================================================
+# 2. LOGIN & REGISTRATION EDGE CASES
+# ===========================================================================
+
+class TestLoginRegistrationEdges:
+    @pytest.mark.anyio
+    async def test_login_nonexistent_user(self, client):
+        resp = await client.post("/auth/login", json={"username": "ghost", "password": "pw"})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_register_empty_username(self, client):
+        """Empty username should either 422 (validation) or create but be unusual."""
+        resp = await client.post("/auth/register", json={"username": "", "password": "pw"})
+        # As long as the system doesn't crash — 200 or 422 are both acceptable
+        assert resp.status_code in (200, 422)
+
+    @pytest.mark.anyio
+    async def test_register_empty_password(self, client):
+        """Empty password should either 422 or be accepted (bcrypt hashes it)."""
+        resp = await client.post("/auth/register", json={"username": "emptypw", "password": ""})
+        assert resp.status_code in (200, 422)
+
+    @pytest.mark.anyio
+    async def test_register_duplicate_of_admin(self, client):
+        """Registering with the admin username should 409."""
+        resp = await client.post("/auth/register", json={"username": "admin", "password": "anything"})
+        assert resp.status_code == 409
+
+    @pytest.mark.anyio
+    async def test_register_username_case_sensitivity(self, client):
+        """Usernames are case-sensitive in SQLite by default."""
+        await _register(client, "CaseName")
+        # "casename" should be a different user
+        resp = await client.post("/auth/register", json={"username": "casename", "password": "pw"})
+        assert resp.status_code == 200  # different user
+
+    @pytest.mark.anyio
+    async def test_login_wrong_case_username(self, client):
+        """Login must match exact case."""
+        await _register(client, "ExactCase", password="pw")
+        resp = await client.post("/auth/login", json={"username": "exactcase", "password": "pw"})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_login_missing_fields(self, client):
+        """Missing required fields should 422."""
+        resp = await client.post("/auth/login", json={"username": "only"})
+        assert resp.status_code == 422
+        resp = await client.post("/auth/login", json={})
+        assert resp.status_code == 422
+
+    @pytest.mark.anyio
+    async def test_register_missing_fields(self, client):
+        """Missing required fields should 422."""
+        resp = await client.post("/auth/register", json={"password": "nope"})
+        assert resp.status_code == 422
+
+    @pytest.mark.anyio
+    async def test_register_special_chars_in_username(self, client):
+        """Usernames with special characters should be accepted."""
+        resp = await client.post("/auth/register", json={"username": "user@lab.org", "password": "pw"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["user"]["username"] == "user@lab.org"
+
+    @pytest.mark.anyio
+    async def test_register_returns_non_admin_token(self, client):
+        """Newly registered users must not be admin."""
+        resp = await client.post("/auth/register", json={"username": "normie", "password": "pw"})
+        data = resp.json()
+        assert data["user"]["is_admin"] is False
+        payload = decode_token(data["token"], secret=settings.jwt_secret)
+        assert payload["is_admin"] is False
+
+    @pytest.mark.anyio
+    async def test_login_returns_correct_admin_flag(self, client):
+        """Admin login must return is_admin=True in both user and token."""
+        resp = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+        data = resp.json()
+        assert data["user"]["is_admin"] is True
+        payload = decode_token(data["token"], secret=settings.jwt_secret)
+        assert payload["is_admin"] is True
+
+
+# ===========================================================================
+# 3. /auth/users ENDPOINT — ROLE-BASED RESPONSE
+# ===========================================================================
+
+class TestUsersEndpoint:
+    @pytest.mark.anyio
+    async def test_users_no_auth_401(self, client):
+        resp = await client.get("/auth/users")
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_users_regular_user_gets_limited_fields(self, client):
+        """Non-admin sees only id and username."""
+        token = await _register(client, "regular-lister")
+        resp = await client.get("/auth/users", headers=_auth(token))
+        assert resp.status_code == 200
+        for u in resp.json():
+            assert "id" in u
+            assert "username" in u
+            # should NOT have created_at or is_admin
+            assert "created_at" not in u
+
+    @pytest.mark.anyio
+    async def test_users_admin_gets_full_fields(self, client):
+        """Admin sees full user info including created_at."""
+        token = await _admin_token(client)
+        resp = await client.get("/auth/users", headers=_auth(token))
+        assert resp.status_code == 200
+        users = resp.json()
+        assert len(users) > 0
+        # Admin response includes created_at
+        assert "created_at" in users[0]
+
+
+# ===========================================================================
+# 4. OPTIONAL AUTH (get_optional_user) EDGE CASES
+# ===========================================================================
+
+class TestOptionalAuth:
+    @pytest.mark.anyio
+    async def test_papers_anonymous_gets_core_only(self, client):
+        """Anonymous GET /papers returns core papers (no 401)."""
+        resp = await client.get("/papers")
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_papers_invalid_token_treated_as_anonymous(self, client):
+        """Invalid token on optional-auth endpoint should degrade to anonymous."""
+        resp = await client.get("/papers", headers=_auth("bad.token.here"))
+        # get_optional_user returns None on invalid token, so we get core papers
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_query_anonymous_no_project_ok(self, client):
+        """Anonymous query without project scope should succeed (core search)."""
+        resp = await client.post("/query", json={"question": "test?"})
+        # Should work (may return "No relevant papers found." but not 401)
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_query_anonymous_with_project_401(self, client):
+        """Anonymous query with project scope must be rejected."""
+        resp = await client.post("/query", json={"question": "test?", "project": "secret"})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_query_non_member_with_project_403(self, client):
+        """Authenticated non-member querying a project must get 403."""
+        owner = await _register(client, "q-owner")
+        outsider = await _register(client, "q-outsider")
+        await client.post("/projects", json={"name": "q-proj"}, headers=_auth(owner))
+        resp = await client.post(
+            "/query",
+            json={"question": "test?", "project": "q-proj"},
+            headers=_auth(outsider),
+        )
+        assert resp.status_code == 403
+
+
+# ===========================================================================
+# 5. PROJECT ACCESS CONTROL EDGE CASES
+# ===========================================================================
+
+class TestProjectAccessEdges:
+    @pytest.mark.anyio
+    async def test_member_cannot_delete_project(self, client):
+        """A regular member (not creator) cannot delete the project."""
+        owner = await _register(client, "pdel-owner")
+        member = await _register(client, "pdel-member")
+        await client.post("/projects", json={"name": "pdel-proj"}, headers=_auth(owner))
+        await client.post("/projects/pdel-proj/members", json={"username": "pdel-member"}, headers=_auth(owner))
+        resp = await client.delete("/projects/pdel-proj", headers=_auth(member))
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_member_cannot_add_other_members(self, client):
+        """A regular member cannot add new members — only creator/admin can."""
+        owner = await _register(client, "madd-owner")
+        member_token = await _register(client, "madd-member")
+        await _register(client, "madd-target")
+        await client.post("/projects", json={"name": "madd-proj"}, headers=_auth(owner))
+        await client.post("/projects/madd-proj/members", json={"username": "madd-member"}, headers=_auth(owner))
+        resp = await client.post(
+            "/projects/madd-proj/members",
+            json={"username": "madd-target"},
+            headers=_auth(member_token),
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_member_cannot_remove_other_members(self, client):
+        """A regular member cannot remove another member."""
+        owner = await _register(client, "mrem-owner")
+        member = await _register(client, "mrem-member")
+        await _register(client, "mrem-victim")
+        await client.post("/projects", json={"name": "mrem-proj"}, headers=_auth(owner))
+        await client.post("/projects/mrem-proj/members", json={"username": "mrem-member"}, headers=_auth(owner))
+        await client.post("/projects/mrem-proj/members", json={"username": "mrem-victim"}, headers=_auth(owner))
+        # Get victim's user_id
+        members = (await client.get("/projects/mrem-proj/members", headers=_auth(owner))).json()
+        victim_id = next(m["id"] for m in members if m["username"] == "mrem-victim")
+        resp = await client.delete(f"/projects/mrem-proj/members/{victim_id}", headers=_auth(member))
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_add_nonexistent_user_to_project(self, client):
+        """Adding a user that doesn't exist should 404."""
+        owner = await _register(client, "aneu-owner")
+        await client.post("/projects", json={"name": "aneu-proj"}, headers=_auth(owner))
+        resp = await client.post(
+            "/projects/aneu-proj/members",
+            json={"username": "no_such_user"},
+            headers=_auth(owner),
+        )
+        assert resp.status_code == 404
+
+    @pytest.mark.anyio
+    async def test_add_duplicate_member_409(self, client):
+        """Adding someone who is already a member should 409."""
+        owner = await _register(client, "adup-owner")
+        await _register(client, "adup-member")
+        await client.post("/projects", json={"name": "adup-proj"}, headers=_auth(owner))
+        await client.post("/projects/adup-proj/members", json={"username": "adup-member"}, headers=_auth(owner))
+        resp = await client.post(
+            "/projects/adup-proj/members",
+            json={"username": "adup-member"},
+            headers=_auth(owner),
+        )
+        assert resp.status_code == 409
+
+    @pytest.mark.anyio
+    async def test_admin_can_add_member_to_any_project(self, client):
+        """Admin can add members even to projects they didn't create."""
+        owner = await _register(client, "aadm-owner")
+        await _register(client, "aadm-target")
+        await client.post("/projects", json={"name": "aadm-proj"}, headers=_auth(owner))
+        admin = await _admin_token(client)
+        resp = await client.post(
+            "/projects/aadm-proj/members",
+            json={"username": "aadm-target"},
+            headers=_auth(admin),
+        )
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_admin_can_remove_member_from_any_project(self, client):
+        """Admin can remove members from any project."""
+        owner = await _register(client, "ardm-owner")
+        await _register(client, "ardm-member")
+        await client.post("/projects", json={"name": "ardm-proj"}, headers=_auth(owner))
+        await client.post("/projects/ardm-proj/members", json={"username": "ardm-member"}, headers=_auth(owner))
+        admin = await _admin_token(client)
+        members = (await client.get("/projects/ardm-proj/members", headers=_auth(admin))).json()
+        member_id = next(m["id"] for m in members if m["username"] == "ardm-member")
+        resp = await client.delete(f"/projects/ardm-proj/members/{member_id}", headers=_auth(admin))
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_admin_can_list_members_of_any_project(self, client):
+        """Admin can view members even for projects they aren't in."""
+        owner = await _register(client, "alm-owner")
+        await client.post("/projects", json={"name": "alm-proj"}, headers=_auth(owner))
+        admin = await _admin_token(client)
+        resp = await client.get("/projects/alm-proj/members", headers=_auth(admin))
+        assert resp.status_code == 200
+
+    @pytest.mark.anyio
+    async def test_papers_nonmember_project_scope_403(self, client):
+        """GET /papers?project=X as a non-member should 403."""
+        owner = await _register(client, "pnm-owner")
+        outsider = await _register(client, "pnm-outsider")
+        await client.post("/projects", json={"name": "pnm-proj"}, headers=_auth(owner))
+        resp = await client.get("/papers?project=pnm-proj", headers=_auth(outsider))
+        assert resp.status_code == 403
+
+
+# ===========================================================================
+# 6. UPLOAD AUTH EDGE CASES
+# ===========================================================================
+
+class TestUploadAuth:
+    @pytest.mark.anyio
+    async def test_upload_no_auth_401(self, client):
+        """Upload without auth should 401."""
+        resp = await client.post("/papers", files={"file": ("test.pdf", b"fake", "application/pdf")})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_upload_core_non_admin_403(self, client):
+        """Non-admin uploading with core=true should 403."""
+        token = await _register(client, "ulc-user")
+        resp = await client.post(
+            "/papers?core=true",
+            files={"file": ("test.pdf", b"fake", "application/pdf")},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_upload_project_non_member_403(self, client):
+        """Non-member uploading to a project should 403."""
+        owner = await _register(client, "ulp-owner")
+        outsider = await _register(client, "ulp-outsider")
+        await client.post("/projects", json={"name": "ulp-proj"}, headers=_auth(owner))
+        resp = await client.post(
+            "/papers?project=ulp-proj",
+            files={"file": ("test.pdf", b"fake", "application/pdf")},
+            headers=_auth(outsider),
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_doi_add_no_auth_401(self, client):
+        """POST /papers/doi without auth should 401."""
+        resp = await client.post("/papers/doi", json={"doi": "10.1234/test"})
+        assert resp.status_code == 401
+
+    @pytest.mark.anyio
+    async def test_doi_add_core_non_admin_403(self, client):
+        """Non-admin DOI add with core=true should 403."""
+        token = await _register(client, "dlc-user")
+        resp = await client.post(
+            "/papers/doi",
+            json={"doi": "10.1234/test", "core": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_doi_add_project_non_member_403(self, client):
+        """Non-member DOI add to project should 403."""
+        owner = await _register(client, "dlp-owner")
+        outsider = await _register(client, "dlp-outsider")
+        await client.post("/projects", json={"name": "dlp-proj"}, headers=_auth(owner))
+        resp = await client.post(
+            "/papers/doi",
+            json={"doi": "10.1234/test", "project": "dlp-proj"},
+            headers=_auth(outsider),
+        )
+        assert resp.status_code == 403
+
+
+# ===========================================================================
+# 7. DATABASE EDGE CASES
+# ===========================================================================
+
+class TestDatabaseEdges:
+    def test_authenticate_empty_password(self, db):
+        """Empty password should still work with bcrypt (hash of empty string)."""
+        db.create_user("emptypass", "")
+        user = db.authenticate("emptypass", "")
+        assert user is not None
+        assert user["username"] == "emptypass"
+
+    def test_authenticate_empty_password_wrong(self, db):
+        """Wrong password for user with empty password should fail."""
+        db.create_user("emptypass2", "")
+        assert db.authenticate("emptypass2", "something") is None
+
+    def test_get_user_nonexistent_id(self, db):
+        assert db.get_user(99999) is None
+
+    def test_get_user_by_username_nonexistent(self, db):
+        assert db.get_user_by_username("nobody") is None
+
+    def test_remove_nonexistent_member_silently(self, db):
+        """Removing a non-member should not raise (DELETE WHERE is a no-op)."""
+        db.create_user("ghost-rm", "pw")
+        db.remove_project_member("no-proj", 999)  # should not raise
+
+    def test_list_members_empty_project(self, db):
+        """Listing members of a project with no members returns []."""
+        assert db.list_project_members("nonexistent-proj") == []
+
+    def test_get_user_projects_no_memberships(self, db):
+        user = db.create_user("loner", "pw")
+        assert db.get_user_projects(user["id"]) == []
+
+    def test_is_project_creator_when_not_member(self, db):
+        user = db.create_user("notcreator", "pw")
+        assert db.is_project_creator("some-proj", user["id"]) is False
+
+    def test_seed_admin_upgrades_regular_user(self, db):
+        """If a regular user exists with the admin username, seed_admin upgrades them."""
+        db.create_user("admin", "oldpw")
+        user = db.get_user_by_username("admin")
+        assert user["is_admin"] is False
+
+        db.seed_admin("admin", "newpw")
+        user = db.authenticate("admin", "newpw")
+        assert user is not None
+        assert user["is_admin"] is True
+
+    def test_delete_project_members_idempotent(self, db):
+        """Deleting members of a project with no members should not raise."""
+        db.delete_project_members("empty-proj")  # no-op
+
+    def test_list_all_users_ordered_by_id(self, db):
+        db.create_user("zeta", "pw")
+        db.create_user("alpha", "pw")
+        users = db.list_all_users()
+        ids = [u["id"] for u in users]
+        assert ids == sorted(ids)
+
+    def test_password_hash_not_in_user_response(self, db):
+        """create_user must never include password_hash in the returned dict."""
+        user = db.create_user("nohash", "pw")
+        assert "password_hash" not in user
+
+
+# ===========================================================================
+# 8. CROSS-USER / PRIVILEGE ESCALATION SCENARIOS
+# ===========================================================================
+
+class TestPrivilegeEscalation:
+    @pytest.mark.anyio
+    async def test_user_a_token_cannot_modify_user_b_project(self, client):
+        """User A's token should not let them delete User B's project."""
+        owner = await _register(client, "pe-owner")
+        attacker = await _register(client, "pe-attacker")
+        await client.post("/projects", json={"name": "pe-proj"}, headers=_auth(owner))
+        resp = await client.delete("/projects/pe-proj", headers=_auth(attacker))
+        assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_member_cannot_elevate_to_admin_via_re_register(self, client):
+        """Cannot re-register an existing username to get a new token."""
+        await _register(client, "re-reg")
+        resp = await client.post("/auth/register", json={"username": "re-reg", "password": "new"})
+        assert resp.status_code == 409
+
+    @pytest.mark.anyio
+    async def test_regular_user_me_is_admin_false(self, client):
+        """Verify /me always reflects actual role, not a fabricated token."""
+        token = await _register(client, "mecheck")
+        resp = await client.get("/auth/me", headers=_auth(token))
+        assert resp.json()["is_admin"] is False
+
+    @pytest.mark.anyio
+    async def test_creator_sees_own_project_after_another_user_creates_one(self, client):
+        """User A creates project X, User B creates project Y.
+        User A should see only X, User B only Y."""
+        a = await _register(client, "iso-a")
+        b = await _register(client, "iso-b")
+        await client.post("/projects", json={"name": "proj-a"}, headers=_auth(a))
+        await client.post("/projects", json={"name": "proj-b"}, headers=_auth(b))
+
+        resp_a = await client.get("/projects", headers=_auth(a))
+        names_a = {p["name"] for p in resp_a.json()}
+        resp_b = await client.get("/projects", headers=_auth(b))
+        names_b = {p["name"] for p in resp_b.json()}
+
+        assert "proj-a" in names_a
+        assert "proj-b" not in names_a
+        assert "proj-b" in names_b
+        assert "proj-a" not in names_b
+
+    @pytest.mark.anyio
+    async def test_added_member_can_see_project(self, client):
+        """After being added as a member, user can see the project."""
+        owner = await _register(client, "see-owner")
+        member = await _register(client, "see-member")
+        await client.post("/projects", json={"name": "see-proj"}, headers=_auth(owner))
+        # Before addition
+        resp = await client.get("/projects", headers=_auth(member))
+        assert "see-proj" not in {p["name"] for p in resp.json()}
+        # Add member
+        await client.post("/projects/see-proj/members", json={"username": "see-member"}, headers=_auth(owner))
+        # After addition
+        resp = await client.get("/projects", headers=_auth(member))
+        assert "see-proj" in {p["name"] for p in resp.json()}
+
+    @pytest.mark.anyio
+    async def test_removed_member_loses_project_visibility(self, client):
+        """After being removed, user can no longer see the project."""
+        owner = await _register(client, "rev-owner")
+        member = await _register(client, "rev-member")
+        await client.post("/projects", json={"name": "rev-proj"}, headers=_auth(owner))
+        await client.post("/projects/rev-proj/members", json={"username": "rev-member"}, headers=_auth(owner))
+        # Verify access
+        resp = await client.get("/projects", headers=_auth(member))
+        assert "rev-proj" in {p["name"] for p in resp.json()}
+        # Remove member
+        members = (await client.get("/projects/rev-proj/members", headers=_auth(owner))).json()
+        member_id = next(m["id"] for m in members if m["username"] == "rev-member")
+        await client.delete(f"/projects/rev-proj/members/{member_id}", headers=_auth(owner))
+        # Verify revoked
+        resp = await client.get("/projects", headers=_auth(member))
+        assert "rev-proj" not in {p["name"] for p in resp.json()}
