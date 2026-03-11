@@ -14,7 +14,7 @@ Options:
     --skip-backbone       Skip Phase 2
     --skip-download       Skip Phase 3, use existing PDFs
     --fresh               Wipe ChromaDB + BM25 before Phase 4
-    --low-memory          GPU OOM mitigations (MPS watermark=0, gc between papers)
+    --low-memory          GPU OOM mitigations (gc between papers)
     --dry-run             Run discovery phases but don't download/ingest
     --crossref-email      Email for Unpaywall/Crossref (default: skalalab@wisc.edu)
     --max-papers N        Limit papers to process (0 = all)
@@ -126,12 +126,12 @@ def _merge_papers(existing: list[dict], new_papers: list[dict]) -> list[dict]:
 
 
 def _clear_gpu_memory() -> None:
-    """Force garbage collection and clear MPS cache."""
+    """Force garbage collection and clear CUDA cache."""
     gc.collect()
     try:
         import torch
-        if torch.backends.mps.is_available():
-            torch.mps.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     except Exception:
         pass
 
@@ -415,7 +415,7 @@ async def main() -> None:
     )
     parser.add_argument(
         "--low-memory", action="store_true",
-        help="GPU OOM mitigations (MPS watermark=0, gc between papers)",
+        help="GPU OOM mitigations (gc between papers)",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
@@ -433,7 +433,7 @@ async def main() -> None:
 
     # Apply low-memory settings early (before torch import)
     if args.low_memory:
-        os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] = "0.0"
+        os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 
     # Configure backend settings
     import backend.config

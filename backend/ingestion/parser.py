@@ -83,7 +83,7 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         mode=TableFormerMode.ACCURATE,
     )
     pipeline_options.accelerator_options = AcceleratorOptions(
-        device=AcceleratorDevice.MPS,
+        device=AcceleratorDevice.CPU,
     )
 
     converter = DocumentConverter(
@@ -93,7 +93,7 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
     )
 
     try:
-        with ThreadPoolExecutor(max_workers=1) as executor:
+        with ThreadPoolExecutor(max_workers=4) as executor:
             future = executor.submit(converter.convert, str(pdf_path), raises_on_error=False)
             result = future.result(timeout=timeout)
     except FuturesTimeoutError:
@@ -108,6 +108,12 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
     finally:
         del converter
         gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     doc = result.document
 

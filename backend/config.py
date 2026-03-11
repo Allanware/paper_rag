@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     crossref_email: str = ""
     max_feedback_rounds: int = 1
     feedback_top_k: int = 5
-    parse_timeout: int = 120
+    parse_timeout: int = 300
     jwt_secret: str = ""
     admin_username: str = "admin"
     admin_password: str = ""

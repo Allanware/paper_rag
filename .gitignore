@@ -9,6 +9,7 @@ downloads/
 *.egg-info/
 .pytest_cache/
 .DS_Store
+._*
 .playwright-mcp/
 .claude/
 .superpowers/
