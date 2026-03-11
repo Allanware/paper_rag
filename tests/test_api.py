@@ -21,8 +21,16 @@ def client():
     return AsyncClient(transport=transport, base_url="http://test")
 
 
-async def _register(client, username="testuser", password="pw"):
-    resp = await client.post("/auth/register", json={"username": username, "password": password})
+async def _make_invite(client):
+    admin = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = admin.json()["token"]
+    resp = await client.post("/auth/invite", headers={"Authorization": f"Bearer {token}"})
+    return resp.json()["code"]
+
+
+async def _register(client, username="testuser", password="testpw"):
+    code = await _make_invite(client)
+    resp = await client.post("/auth/register", json={"username": username, "password": password, "invite_code": code})
     return resp.json()["token"]
 
 
@@ -39,7 +47,7 @@ async def test_health(client):
 
 @pytest.mark.anyio
 async def test_create_project(client):
-    token = await _register(client, "api-test-user")
+    token = await _register(client, "api_test_user")
     resp = await client.post("/projects", json={"name": "test-proj", "description": "A test"}, headers=_auth(token))
     assert resp.status_code == 200
     assert resp.json()["name"] == "test-proj"
@@ -47,7 +55,7 @@ async def test_create_project(client):
 
 @pytest.mark.anyio
 async def test_list_projects(client):
-    token = await _register(client, "api-list-user")
+    token = await _register(client, "api_list_user")
     await client.post("/projects", json={"name": "p1"}, headers=_auth(token))
     resp = await client.get("/projects", headers=_auth(token))
     assert resp.status_code == 200

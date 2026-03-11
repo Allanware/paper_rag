@@ -4,14 +4,17 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from slowapi.errors import RateLimitExceeded
+from starlette.responses import JSONResponse
 
 import backend.config
 from backend.auth.router import router as auth_router
 from backend.ingestion.router import router as ingest_router
+from backend.rate_limit import limiter
 from backend.retrieval.router import router as retrieval_router
 from backend.management.router import router as management_router
 
@@ -29,14 +32,40 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Skalalab Vault", lifespan=lifespan)
+app.state.limiter = limiter
+
+
+def _rate_limit_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Too many requests. Please try again later."},
+    )
+
+
+app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
+
+# -- CORS: lock down to configured origins --
+_raw_origins = backend.config.settings.allowed_origins.strip()
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()] if _raw_origins else []
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# -- Security headers middleware --
+@app.middleware("http")
+async def security_headers(request: Request, call_next) -> Response:
+    response: Response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
 
 app.include_router(auth_router)
 app.include_router(ingest_router)

@@ -91,8 +91,8 @@ export const deleteProject = (name: string) =>
 export const loginUser = (username: string, password: string) =>
   api.post("/auth/login", { username, password }).then(r => r.data);
 
-export const registerUser = (username: string, password: string) =>
-  api.post("/auth/register", { username, password }).then(r => r.data);
+export const registerUser = (username: string, password: string, invite_code: string) =>
+  api.post("/auth/register", { username, password, invite_code }).then(r => r.data);
 
 export const getMe = () => api.get("/auth/me").then(r => r.data);
 
@@ -115,3 +115,13 @@ export const transferCreator = (project: string, newCreatorId: number) =>
 
 export const deleteUser = (userId: number) =>
   api.delete(`/auth/users/${userId}`).then(r => r.data);
+
+// Invite codes
+export const createInvite = () =>
+  api.post("/auth/invite").then(r => r.data);
+
+export const listInvites = () =>
+  api.get("/auth/invites").then(r => r.data);
+
+export const revokeInvite = (code: string) =>
+  api.delete(`/auth/invite/${code}`).then(r => r.data);

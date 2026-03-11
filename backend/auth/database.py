@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import secrets
 import sqlite3
+import string
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +47,14 @@ class AuthDB:
                 is_creator    BOOLEAN DEFAULT 0,
                 added_at      TEXT NOT NULL,
                 UNIQUE(project_name, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS invite_codes (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                code          TEXT UNIQUE NOT NULL,
+                created_by    INTEGER NOT NULL REFERENCES users(id),
+                created_at    TEXT NOT NULL,
+                used_by       INTEGER REFERENCES users(id),
+                used_at       TEXT
             );
         """)
 
@@ -199,6 +209,9 @@ class AuthDB:
 
     def delete_user(self, user_id: int) -> None:
         with self._lock:
+            # Clear invite code FK references before deleting user
+            self._conn.execute("UPDATE invite_codes SET used_by = NULL, used_at = NULL WHERE used_by = ?", (user_id,))
+            self._conn.execute("DELETE FROM invite_codes WHERE created_by = ?", (user_id,))
             self._conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
             self._conn.commit()
 
@@ -209,3 +222,68 @@ class AuthDB:
                 (user_id,),
             ).fetchall()
         return [r["project_name"] for r in rows]
+
+    # -- Invite codes --
+
+    def create_invite_code(self, created_by: int) -> dict:
+        alphabet = string.ascii_uppercase + string.digits
+        code = "".join(secrets.choice(alphabet) for _ in range(8))
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO invite_codes (code, created_by, created_at) VALUES (?, ?, ?)",
+                (code, created_by, now),
+            )
+            self._conn.commit()
+        return {"code": code, "created_by": created_by, "created_at": now}
+
+    def list_invite_codes(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT ic.id, ic.code, ic.created_at, ic.used_at,
+                          creator.username AS created_by_username,
+                          used.username AS used_by_username
+                   FROM invite_codes ic
+                   JOIN users creator ON ic.created_by = creator.id
+                   LEFT JOIN users used ON ic.used_by = used.id
+                   ORDER BY ic.id DESC""",
+            ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "code": r["code"],
+                "created_by": r["created_by_username"],
+                "created_at": r["created_at"],
+                "used_by": r["used_by_username"],
+                "used_at": r["used_at"],
+            }
+            for r in rows
+        ]
+
+    def validate_and_use_invite_code(self, code: str, user_id: int) -> bool:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, used_by FROM invite_codes WHERE code = ?", (code,)
+            ).fetchone()
+            if row is None or row["used_by"] is not None:
+                return False
+            self._conn.execute(
+                "UPDATE invite_codes SET used_by = ?, used_at = ? WHERE id = ?",
+                (user_id, now, row["id"]),
+            )
+            self._conn.commit()
+        return True
+
+    def delete_invite_code(self, code: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT id, used_by FROM invite_codes WHERE code = ?", (code,)
+            ).fetchone()
+            if row is None:
+                return False
+            if row["used_by"] is not None:
+                return False
+            self._conn.execute("DELETE FROM invite_codes WHERE id = ?", (row["id"],))
+            self._conn.commit()
+        return True

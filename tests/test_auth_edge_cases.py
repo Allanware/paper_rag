@@ -42,8 +42,16 @@ def db(tmp_path):
     return AuthDB(tmp_path / "edge.db")
 
 
-async def _register(client, username, password="pw"):
-    resp = await client.post("/auth/register", json={"username": username, "password": password})
+async def _make_invite(client):
+    admin = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = admin.json()["token"]
+    resp = await client.post("/auth/invite", headers={"Authorization": f"Bearer {token}"})
+    return resp.json()["code"]
+
+
+async def _register(client, username, password="testpw"):
+    code = await _make_invite(client)
+    resp = await client.post("/auth/register", json={"username": username, "password": password, "invite_code": code})
     return resp.json()["token"]
 
 
@@ -132,21 +140,23 @@ class TestLoginRegistrationEdges:
 
     @pytest.mark.anyio
     async def test_register_empty_username(self, client):
-        """Empty username should either 422 (validation) or create but be unusual."""
-        resp = await client.post("/auth/register", json={"username": "", "password": "pw"})
-        # As long as the system doesn't crash — 200 or 422 are both acceptable
-        assert resp.status_code in (200, 422)
+        """Empty username should 422 (min_length=3 validation)."""
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "", "password": "testpw", "invite_code": code})
+        assert resp.status_code == 422
 
     @pytest.mark.anyio
     async def test_register_empty_password(self, client):
-        """Empty password should either 422 or be accepted (bcrypt hashes it)."""
-        resp = await client.post("/auth/register", json={"username": "emptypw", "password": ""})
-        assert resp.status_code in (200, 422)
+        """Empty password should 422 (min_length=6 validation)."""
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "emptypw", "password": "", "invite_code": code})
+        assert resp.status_code == 422
 
     @pytest.mark.anyio
     async def test_register_duplicate_of_admin(self, client):
         """Registering with the admin username should 409."""
-        resp = await client.post("/auth/register", json={"username": "admin", "password": "anything"})
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "admin", "password": "anything", "invite_code": code})
         assert resp.status_code == 409
 
     @pytest.mark.anyio
@@ -154,14 +164,15 @@ class TestLoginRegistrationEdges:
         """Usernames are case-sensitive in SQLite by default."""
         await _register(client, "CaseName")
         # "casename" should be a different user
-        resp = await client.post("/auth/register", json={"username": "casename", "password": "pw"})
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "casename", "password": "testpw", "invite_code": code})
         assert resp.status_code == 200  # different user
 
     @pytest.mark.anyio
     async def test_login_wrong_case_username(self, client):
         """Login must match exact case."""
-        await _register(client, "ExactCase", password="pw")
-        resp = await client.post("/auth/login", json={"username": "exactcase", "password": "pw"})
+        await _register(client, "ExactCase", password="testpw")
+        resp = await client.post("/auth/login", json={"username": "exactcase", "password": "testpw"})
         assert resp.status_code == 401
 
     @pytest.mark.anyio
@@ -174,22 +185,23 @@ class TestLoginRegistrationEdges:
 
     @pytest.mark.anyio
     async def test_register_missing_fields(self, client):
-        """Missing required fields should 422."""
-        resp = await client.post("/auth/register", json={"password": "nope"})
+        """Missing required fields (username or invite_code) should 422."""
+        resp = await client.post("/auth/register", json={"password": "testpw"})
         assert resp.status_code == 422
 
     @pytest.mark.anyio
     async def test_register_special_chars_in_username(self, client):
-        """Usernames with special characters should be accepted."""
-        resp = await client.post("/auth/register", json={"username": "user@lab.org", "password": "pw"})
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["user"]["username"] == "user@lab.org"
+        """Usernames with special characters are now rejected by pattern validation."""
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "user@lab.org", "password": "testpw", "invite_code": code})
+        # Pattern ^[a-zA-Z0-9_]+$ rejects '@' and '.'
+        assert resp.status_code == 422
 
     @pytest.mark.anyio
     async def test_register_returns_non_admin_token(self, client):
         """Newly registered users must not be admin."""
-        resp = await client.post("/auth/register", json={"username": "normie", "password": "pw"})
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "normie", "password": "testpw", "invite_code": code})
         data = resp.json()
         assert data["user"]["is_admin"] is False
         payload = decode_token(data["token"], secret=settings.jwt_secret)
@@ -218,7 +230,7 @@ class TestUsersEndpoint:
     @pytest.mark.anyio
     async def test_users_regular_user_gets_limited_fields(self, client):
         """Non-admin sees only id and username."""
-        token = await _register(client, "regular-lister")
+        token = await _register(client, "regular_lister")
         resp = await client.get("/auth/users", headers=_auth(token))
         assert resp.status_code == 200
         for u in resp.json():
@@ -273,12 +285,12 @@ class TestOptionalAuth:
     @pytest.mark.anyio
     async def test_query_non_member_with_project_403(self, client):
         """Authenticated non-member querying a project must get 403."""
-        owner = await _register(client, "q-owner")
-        outsider = await _register(client, "q-outsider")
-        await client.post("/projects", json={"name": "q-proj"}, headers=_auth(owner))
+        owner = await _register(client, "q_owner")
+        outsider = await _register(client, "q_outsider")
+        await client.post("/projects", json={"name": "q_proj"}, headers=_auth(owner))
         resp = await client.post(
             "/query",
-            json={"question": "test?", "project": "q-proj"},
+            json={"question": "test?", "project": "q_proj"},
             headers=_auth(outsider),
         )
         assert resp.status_code == 403
@@ -292,24 +304,24 @@ class TestProjectAccessEdges:
     @pytest.mark.anyio
     async def test_member_cannot_delete_project(self, client):
         """A regular member (not creator) cannot delete the project."""
-        owner = await _register(client, "pdel-owner")
-        member = await _register(client, "pdel-member")
-        await client.post("/projects", json={"name": "pdel-proj"}, headers=_auth(owner))
-        await client.post("/projects/pdel-proj/members", json={"username": "pdel-member"}, headers=_auth(owner))
-        resp = await client.delete("/projects/pdel-proj", headers=_auth(member))
+        owner = await _register(client, "pdel_owner")
+        member = await _register(client, "pdel_member")
+        await client.post("/projects", json={"name": "pdel_proj"}, headers=_auth(owner))
+        await client.post("/projects/pdel_proj/members", json={"username": "pdel_member"}, headers=_auth(owner))
+        resp = await client.delete("/projects/pdel_proj", headers=_auth(member))
         assert resp.status_code == 403
 
     @pytest.mark.anyio
     async def test_member_cannot_add_other_members(self, client):
         """A regular member cannot add new members — only creator/admin can."""
-        owner = await _register(client, "madd-owner")
-        member_token = await _register(client, "madd-member")
-        await _register(client, "madd-target")
-        await client.post("/projects", json={"name": "madd-proj"}, headers=_auth(owner))
-        await client.post("/projects/madd-proj/members", json={"username": "madd-member"}, headers=_auth(owner))
+        owner = await _register(client, "madd_owner")
+        member_token = await _register(client, "madd_member")
+        await _register(client, "madd_target")
+        await client.post("/projects", json={"name": "madd_proj"}, headers=_auth(owner))
+        await client.post("/projects/madd_proj/members", json={"username": "madd_member"}, headers=_auth(owner))
         resp = await client.post(
-            "/projects/madd-proj/members",
-            json={"username": "madd-target"},
+            "/projects/madd_proj/members",
+            json={"username": "madd_target"},
             headers=_auth(member_token),
         )
         assert resp.status_code == 403
@@ -317,25 +329,25 @@ class TestProjectAccessEdges:
     @pytest.mark.anyio
     async def test_member_cannot_remove_other_members(self, client):
         """A regular member cannot remove another member."""
-        owner = await _register(client, "mrem-owner")
-        member = await _register(client, "mrem-member")
-        await _register(client, "mrem-victim")
-        await client.post("/projects", json={"name": "mrem-proj"}, headers=_auth(owner))
-        await client.post("/projects/mrem-proj/members", json={"username": "mrem-member"}, headers=_auth(owner))
-        await client.post("/projects/mrem-proj/members", json={"username": "mrem-victim"}, headers=_auth(owner))
+        owner = await _register(client, "mrem_owner")
+        member = await _register(client, "mrem_member")
+        await _register(client, "mrem_victim")
+        await client.post("/projects", json={"name": "mrem_proj"}, headers=_auth(owner))
+        await client.post("/projects/mrem_proj/members", json={"username": "mrem_member"}, headers=_auth(owner))
+        await client.post("/projects/mrem_proj/members", json={"username": "mrem_victim"}, headers=_auth(owner))
         # Get victim's user_id
-        members = (await client.get("/projects/mrem-proj/members", headers=_auth(owner))).json()
-        victim_id = next(m["id"] for m in members if m["username"] == "mrem-victim")
-        resp = await client.delete(f"/projects/mrem-proj/members/{victim_id}", headers=_auth(member))
+        members = (await client.get("/projects/mrem_proj/members", headers=_auth(owner))).json()
+        victim_id = next(m["id"] for m in members if m["username"] == "mrem_victim")
+        resp = await client.delete(f"/projects/mrem_proj/members/{victim_id}", headers=_auth(member))
         assert resp.status_code == 403
 
     @pytest.mark.anyio
     async def test_add_nonexistent_user_to_project(self, client):
         """Adding a user that doesn't exist should 404."""
-        owner = await _register(client, "aneu-owner")
-        await client.post("/projects", json={"name": "aneu-proj"}, headers=_auth(owner))
+        owner = await _register(client, "aneu_owner")
+        await client.post("/projects", json={"name": "aneu_proj"}, headers=_auth(owner))
         resp = await client.post(
-            "/projects/aneu-proj/members",
+            "/projects/aneu_proj/members",
             json={"username": "no_such_user"},
             headers=_auth(owner),
         )
@@ -344,13 +356,13 @@ class TestProjectAccessEdges:
     @pytest.mark.anyio
     async def test_add_duplicate_member_409(self, client):
         """Adding someone who is already a member should 409."""
-        owner = await _register(client, "adup-owner")
-        await _register(client, "adup-member")
-        await client.post("/projects", json={"name": "adup-proj"}, headers=_auth(owner))
-        await client.post("/projects/adup-proj/members", json={"username": "adup-member"}, headers=_auth(owner))
+        owner = await _register(client, "adup_owner")
+        await _register(client, "adup_member")
+        await client.post("/projects", json={"name": "adup_proj"}, headers=_auth(owner))
+        await client.post("/projects/adup_proj/members", json={"username": "adup_member"}, headers=_auth(owner))
         resp = await client.post(
-            "/projects/adup-proj/members",
-            json={"username": "adup-member"},
+            "/projects/adup_proj/members",
+            json={"username": "adup_member"},
             headers=_auth(owner),
         )
         assert resp.status_code == 409
@@ -358,13 +370,13 @@ class TestProjectAccessEdges:
     @pytest.mark.anyio
     async def test_admin_can_add_member_to_any_project(self, client):
         """Admin can add members even to projects they didn't create."""
-        owner = await _register(client, "aadm-owner")
-        await _register(client, "aadm-target")
-        await client.post("/projects", json={"name": "aadm-proj"}, headers=_auth(owner))
+        owner = await _register(client, "aadm_owner")
+        await _register(client, "aadm_target")
+        await client.post("/projects", json={"name": "aadm_proj"}, headers=_auth(owner))
         admin = await _admin_token(client)
         resp = await client.post(
-            "/projects/aadm-proj/members",
-            json={"username": "aadm-target"},
+            "/projects/aadm_proj/members",
+            json={"username": "aadm_target"},
             headers=_auth(admin),
         )
         assert resp.status_code == 200
@@ -372,32 +384,32 @@ class TestProjectAccessEdges:
     @pytest.mark.anyio
     async def test_admin_can_remove_member_from_any_project(self, client):
         """Admin can remove members from any project."""
-        owner = await _register(client, "ardm-owner")
-        await _register(client, "ardm-member")
-        await client.post("/projects", json={"name": "ardm-proj"}, headers=_auth(owner))
-        await client.post("/projects/ardm-proj/members", json={"username": "ardm-member"}, headers=_auth(owner))
+        owner = await _register(client, "ardm_owner")
+        await _register(client, "ardm_member")
+        await client.post("/projects", json={"name": "ardm_proj"}, headers=_auth(owner))
+        await client.post("/projects/ardm_proj/members", json={"username": "ardm_member"}, headers=_auth(owner))
         admin = await _admin_token(client)
-        members = (await client.get("/projects/ardm-proj/members", headers=_auth(admin))).json()
-        member_id = next(m["id"] for m in members if m["username"] == "ardm-member")
-        resp = await client.delete(f"/projects/ardm-proj/members/{member_id}", headers=_auth(admin))
+        members = (await client.get("/projects/ardm_proj/members", headers=_auth(admin))).json()
+        member_id = next(m["id"] for m in members if m["username"] == "ardm_member")
+        resp = await client.delete(f"/projects/ardm_proj/members/{member_id}", headers=_auth(admin))
         assert resp.status_code == 200
 
     @pytest.mark.anyio
     async def test_admin_can_list_members_of_any_project(self, client):
         """Admin can view members even for projects they aren't in."""
-        owner = await _register(client, "alm-owner")
-        await client.post("/projects", json={"name": "alm-proj"}, headers=_auth(owner))
+        owner = await _register(client, "alm_owner")
+        await client.post("/projects", json={"name": "alm_proj"}, headers=_auth(owner))
         admin = await _admin_token(client)
-        resp = await client.get("/projects/alm-proj/members", headers=_auth(admin))
+        resp = await client.get("/projects/alm_proj/members", headers=_auth(admin))
         assert resp.status_code == 200
 
     @pytest.mark.anyio
     async def test_papers_nonmember_project_scope_403(self, client):
         """GET /papers?project=X as a non-member should 403."""
-        owner = await _register(client, "pnm-owner")
-        outsider = await _register(client, "pnm-outsider")
-        await client.post("/projects", json={"name": "pnm-proj"}, headers=_auth(owner))
-        resp = await client.get("/papers?project=pnm-proj", headers=_auth(outsider))
+        owner = await _register(client, "pnm_owner")
+        outsider = await _register(client, "pnm_outsider")
+        await client.post("/projects", json={"name": "pnm_proj"}, headers=_auth(owner))
+        resp = await client.get("/papers?project=pnm_proj", headers=_auth(outsider))
         assert resp.status_code == 403
 
 
@@ -415,7 +427,7 @@ class TestUploadAuth:
     @pytest.mark.anyio
     async def test_upload_core_non_admin_403(self, client):
         """Non-admin uploading with core=true should 403."""
-        token = await _register(client, "ulc-user")
+        token = await _register(client, "ulc_user")
         resp = await client.post(
             "/papers?core=true",
             files={"file": ("test.pdf", b"fake", "application/pdf")},
@@ -426,11 +438,11 @@ class TestUploadAuth:
     @pytest.mark.anyio
     async def test_upload_project_non_member_403(self, client):
         """Non-member uploading to a project should 403."""
-        owner = await _register(client, "ulp-owner")
-        outsider = await _register(client, "ulp-outsider")
-        await client.post("/projects", json={"name": "ulp-proj"}, headers=_auth(owner))
+        owner = await _register(client, "ulp_owner")
+        outsider = await _register(client, "ulp_outsider")
+        await client.post("/projects", json={"name": "ulp_proj"}, headers=_auth(owner))
         resp = await client.post(
-            "/papers?project=ulp-proj",
+            "/papers?project=ulp_proj",
             files={"file": ("test.pdf", b"fake", "application/pdf")},
             headers=_auth(outsider),
         )
@@ -445,7 +457,7 @@ class TestUploadAuth:
     @pytest.mark.anyio
     async def test_doi_add_core_non_admin_403(self, client):
         """Non-admin DOI add with core=true should 403."""
-        token = await _register(client, "dlc-user")
+        token = await _register(client, "dlc_user")
         resp = await client.post(
             "/papers/doi",
             json={"doi": "10.1234/test", "core": True},
@@ -456,12 +468,12 @@ class TestUploadAuth:
     @pytest.mark.anyio
     async def test_doi_add_project_non_member_403(self, client):
         """Non-member DOI add to project should 403."""
-        owner = await _register(client, "dlp-owner")
-        outsider = await _register(client, "dlp-outsider")
-        await client.post("/projects", json={"name": "dlp-proj"}, headers=_auth(owner))
+        owner = await _register(client, "dlp_owner")
+        outsider = await _register(client, "dlp_outsider")
+        await client.post("/projects", json={"name": "dlp_proj"}, headers=_auth(owner))
         resp = await client.post(
             "/papers/doi",
-            json={"doi": "10.1234/test", "project": "dlp-proj"},
+            json={"doi": "10.1234/test", "project": "dlp_proj"},
             headers=_auth(outsider),
         )
         assert resp.status_code == 403
@@ -543,17 +555,18 @@ class TestPrivilegeEscalation:
     @pytest.mark.anyio
     async def test_user_a_token_cannot_modify_user_b_project(self, client):
         """User A's token should not let them delete User B's project."""
-        owner = await _register(client, "pe-owner")
-        attacker = await _register(client, "pe-attacker")
-        await client.post("/projects", json={"name": "pe-proj"}, headers=_auth(owner))
-        resp = await client.delete("/projects/pe-proj", headers=_auth(attacker))
+        owner = await _register(client, "pe_owner")
+        attacker = await _register(client, "pe_attacker")
+        await client.post("/projects", json={"name": "pe_proj"}, headers=_auth(owner))
+        resp = await client.delete("/projects/pe_proj", headers=_auth(attacker))
         assert resp.status_code == 403
 
     @pytest.mark.anyio
     async def test_member_cannot_elevate_to_admin_via_re_register(self, client):
         """Cannot re-register an existing username to get a new token."""
-        await _register(client, "re-reg")
-        resp = await client.post("/auth/register", json={"username": "re-reg", "password": "new"})
+        await _register(client, "rereg1")
+        code = await _make_invite(client)
+        resp = await client.post("/auth/register", json={"username": "rereg1", "password": "testpw", "invite_code": code})
         assert resp.status_code == 409
 
     @pytest.mark.anyio
@@ -567,50 +580,50 @@ class TestPrivilegeEscalation:
     async def test_creator_sees_own_project_after_another_user_creates_one(self, client):
         """User A creates project X, User B creates project Y.
         User A should see only X, User B only Y."""
-        a = await _register(client, "iso-a")
-        b = await _register(client, "iso-b")
-        await client.post("/projects", json={"name": "proj-a"}, headers=_auth(a))
-        await client.post("/projects", json={"name": "proj-b"}, headers=_auth(b))
+        a = await _register(client, "iso_a")
+        b = await _register(client, "iso_b")
+        await client.post("/projects", json={"name": "proj_a"}, headers=_auth(a))
+        await client.post("/projects", json={"name": "proj_b"}, headers=_auth(b))
 
         resp_a = await client.get("/projects", headers=_auth(a))
         names_a = {p["name"] for p in resp_a.json()}
         resp_b = await client.get("/projects", headers=_auth(b))
         names_b = {p["name"] for p in resp_b.json()}
 
-        assert "proj-a" in names_a
-        assert "proj-b" not in names_a
-        assert "proj-b" in names_b
-        assert "proj-a" not in names_b
+        assert "proj_a" in names_a
+        assert "proj_b" not in names_a
+        assert "proj_b" in names_b
+        assert "proj_a" not in names_b
 
     @pytest.mark.anyio
     async def test_added_member_can_see_project(self, client):
         """After being added as a member, user can see the project."""
-        owner = await _register(client, "see-owner")
-        member = await _register(client, "see-member")
-        await client.post("/projects", json={"name": "see-proj"}, headers=_auth(owner))
+        owner = await _register(client, "see_owner")
+        member = await _register(client, "see_member")
+        await client.post("/projects", json={"name": "see_proj"}, headers=_auth(owner))
         # Before addition
         resp = await client.get("/projects", headers=_auth(member))
-        assert "see-proj" not in {p["name"] for p in resp.json()}
+        assert "see_proj" not in {p["name"] for p in resp.json()}
         # Add member
-        await client.post("/projects/see-proj/members", json={"username": "see-member"}, headers=_auth(owner))
+        await client.post("/projects/see_proj/members", json={"username": "see_member"}, headers=_auth(owner))
         # After addition
         resp = await client.get("/projects", headers=_auth(member))
-        assert "see-proj" in {p["name"] for p in resp.json()}
+        assert "see_proj" in {p["name"] for p in resp.json()}
 
     @pytest.mark.anyio
     async def test_removed_member_loses_project_visibility(self, client):
         """After being removed, user can no longer see the project."""
-        owner = await _register(client, "rev-owner")
-        member = await _register(client, "rev-member")
-        await client.post("/projects", json={"name": "rev-proj"}, headers=_auth(owner))
-        await client.post("/projects/rev-proj/members", json={"username": "rev-member"}, headers=_auth(owner))
+        owner = await _register(client, "rev_owner")
+        member = await _register(client, "rev_member")
+        await client.post("/projects", json={"name": "rev_proj"}, headers=_auth(owner))
+        await client.post("/projects/rev_proj/members", json={"username": "rev_member"}, headers=_auth(owner))
         # Verify access
         resp = await client.get("/projects", headers=_auth(member))
-        assert "rev-proj" in {p["name"] for p in resp.json()}
+        assert "rev_proj" in {p["name"] for p in resp.json()}
         # Remove member
-        members = (await client.get("/projects/rev-proj/members", headers=_auth(owner))).json()
-        member_id = next(m["id"] for m in members if m["username"] == "rev-member")
-        await client.delete(f"/projects/rev-proj/members/{member_id}", headers=_auth(owner))
+        members = (await client.get("/projects/rev_proj/members", headers=_auth(owner))).json()
+        member_id = next(m["id"] for m in members if m["username"] == "rev_member")
+        await client.delete(f"/projects/rev_proj/members/{member_id}", headers=_auth(owner))
         # Verify revoked
         resp = await client.get("/projects", headers=_auth(member))
-        assert "rev-proj" not in {p["name"] for p in resp.json()}
+        assert "rev_proj" not in {p["name"] for p in resp.json()}

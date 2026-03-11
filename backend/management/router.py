@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import backend.config
 from backend.auth.dependencies import get_current_user, get_optional_user
@@ -12,7 +12,7 @@ router = APIRouter(tags=["management"])
 
 
 class CreateProjectRequest(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
     description: str = ""
 
 

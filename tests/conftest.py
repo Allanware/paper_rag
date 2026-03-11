@@ -22,6 +22,11 @@ def isolate_tests(tmp_path, monkeypatch):
     from backend.ingestion import dependencies
     dependencies.reset()
 
+    # Disable rate limiting during tests
+    from backend.rate_limit import limiter
+    limiter.enabled = False
+
     yield
 
+    limiter.enabled = True
     dependencies.reset()

@@ -24,8 +24,16 @@ def client():
     return AsyncClient(transport=transport, base_url="http://test")
 
 
-async def _register(client, username="testuser", password="pw"):
-    resp = await client.post("/auth/register", json={"username": username, "password": password})
+async def _make_invite(client):
+    admin = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = admin.json()["token"]
+    resp = await client.post("/auth/invite", headers={"Authorization": f"Bearer {token}"})
+    return resp.json()["code"]
+
+
+async def _register(client, username="testuser", password="testpw"):
+    code = await _make_invite(client)
+    resp = await client.post("/auth/register", json={"username": username, "password": password, "invite_code": code})
     return resp.json()["token"]
 
 
@@ -62,8 +70,8 @@ async def test_create_project_adds_creator_membership(client):
 
 @pytest.mark.anyio
 async def test_non_member_cannot_see_project(client):
-    token1 = await _register(client, "user-a")
-    token2 = await _register(client, "user-b")
+    token1 = await _register(client, "user_a")
+    token2 = await _register(client, "user_b")
     await client.post("/projects", json={"name": "secret-proj"}, headers=_auth(token1))
     resp = await client.get("/projects", headers=_auth(token2))
     names = [p["name"] for p in resp.json()]
@@ -72,7 +80,7 @@ async def test_non_member_cannot_see_project(client):
 
 @pytest.mark.anyio
 async def test_admin_sees_all_projects(client):
-    token = await _register(client, "user-c")
+    token = await _register(client, "user_c")
     await client.post("/projects", json={"name": "hidden-proj"}, headers=_auth(token))
     admin = await _admin_token(client)
     resp = await client.get("/projects", headers=_auth(admin))

@@ -38,8 +38,16 @@ def client():
     return AsyncClient(transport=transport, base_url="http://test")
 
 
-async def _register(client, username, password="pw"):
-    resp = await client.post("/auth/register", json={"username": username, "password": password})
+async def _make_invite(client):
+    admin = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = admin.json()["token"]
+    resp = await client.post("/auth/invite", headers={"Authorization": f"Bearer {token}"})
+    return resp.json()["code"]
+
+
+async def _register(client, username, password="testpw"):
+    code = await _make_invite(client)
+    resp = await client.post("/auth/register", json={"username": username, "password": password, "invite_code": code})
     return resp.json()["token"]
 
 
@@ -96,7 +104,7 @@ class TestDeletePaperSingleProject:
         """Deleting a paper only in one project should fully delete it."""
         from backend.ingestion.dependencies import get_store, get_ingestion_log, get_project_manager
 
-        owner = await _register(client, "dsp-owner")
+        owner = await _register(client, "dsp_owner")
         await client.post("/projects", json={"name": "dsp-proj"}, headers=_auth(owner))
 
         store = get_store()
@@ -127,8 +135,8 @@ class TestDeletePaperShared:
         """Deleting a shared paper should only remove it from the user's project."""
         from backend.ingestion.dependencies import get_store, get_ingestion_log, get_project_manager
 
-        owner_a = await _register(client, "dsh-a")
-        owner_b = await _register(client, "dsh-b")
+        owner_a = await _register(client, "dsh_a")
+        owner_b = await _register(client, "dsh_b")
         await client.post("/projects", json={"name": "dsh-proj-a"}, headers=_auth(owner_a))
         await client.post("/projects", json={"name": "dsh-proj-b"}, headers=_auth(owner_b))
 
@@ -237,7 +245,7 @@ class TestBibEndpoint:
     @pytest.mark.anyio
     async def test_bib_parses_entries_and_extracts_dois(self, client):
         """POST /papers/bib should parse .bib and return entries with DOIs."""
-        token = await _register(client, "bib-user")
+        token = await _register(client, "bib_user")
         await client.post("/projects", json={"name": "bib-proj"}, headers=_auth(token))
 
         resp = await client.post(
@@ -271,7 +279,7 @@ class TestBibEndpoint:
     @pytest.mark.anyio
     async def test_bib_wrong_extension_400(self, client):
         """POST /papers/bib with non-.bib file should 400."""
-        token = await _register(client, "bib-ext-user")
+        token = await _register(client, "bib_ext_user")
         resp = await client.post(
             "/papers/bib",
             files={"file": ("test.txt", b"not a bib", "text/plain")},
@@ -282,7 +290,7 @@ class TestBibEndpoint:
     @pytest.mark.anyio
     async def test_bib_empty_file(self, client):
         """POST /papers/bib with empty .bib should return empty entries."""
-        token = await _register(client, "bib-empty-user")
+        token = await _register(client, "bib_empty_user")
         resp = await client.post(
             "/papers/bib",
             files={"file": ("empty.bib", b"", "application/octet-stream")},
@@ -300,7 +308,7 @@ class TestPdfExtensionCheck:
     @pytest.mark.anyio
     async def test_upload_non_pdf_400(self, client):
         """POST /papers with a non-PDF file should 400."""
-        token = await _register(client, "ext-user")
+        token = await _register(client, "ext_user")
         await client.post("/projects", json={"name": "ext-proj"}, headers=_auth(token))
         resp = await client.post(
             "/papers?project=ext-proj",

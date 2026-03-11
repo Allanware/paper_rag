@@ -1,28 +1,40 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Depends, status
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Depends, Request, status
+from pydantic import BaseModel, Field
 
 from backend.auth.dependencies import get_current_user, require_admin
 from backend.auth.tokens import create_token
 from backend.config import settings
 from backend.ingestion.dependencies import get_auth_db, get_project_manager
+from backend.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-class AuthRequest(BaseModel):
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-zA-Z0-9_]+$")
+    password: str = Field(min_length=6)
+    invite_code: str = Field(min_length=1)
+
+
+class LoginRequest(BaseModel):
     username: str
     password: str
 
 
 @router.post("/register")
-def register(req: AuthRequest):
+@limiter.limit("3/minute")
+def register(req: RegisterRequest, request: Request):
     db = get_auth_db()
     try:
         user = db.create_user(req.username, req.password)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
+    if not db.validate_and_use_invite_code(req.invite_code, user["id"]):
+        # Roll back the user creation
+        db.delete_user(user["id"])
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or already used invite code")
     token = create_token(
         user_id=user["id"], username=user["username"],
         is_admin=user["is_admin"], secret=settings.jwt_secret,
@@ -31,7 +43,8 @@ def register(req: AuthRequest):
 
 
 @router.post("/login")
-def login(req: AuthRequest):
+@limiter.limit("5/minute")
+def login(req: LoginRequest, request: Request):
     db = get_auth_db()
     user = db.authenticate(req.username, req.password)
     if user is None:
@@ -86,3 +99,27 @@ def delete_user(user_id: int, admin: dict = Depends(require_admin)):
 
     db.delete_user(user_id)
     return {"deleted_user_id": user_id, "deleted_projects": deleted_projects}
+
+
+# -- Invite code management (admin only) --
+
+
+@router.post("/invite")
+def create_invite(admin: dict = Depends(require_admin)):
+    db = get_auth_db()
+    result = db.create_invite_code(admin["sub"])
+    return result
+
+
+@router.get("/invites")
+def list_invites(admin: dict = Depends(require_admin)):
+    db = get_auth_db()
+    return db.list_invite_codes()
+
+
+@router.delete("/invite/{code}")
+def revoke_invite(code: str, admin: dict = Depends(require_admin)):
+    db = get_auth_db()
+    if not db.delete_invite_code(code):
+        raise HTTPException(status_code=404, detail="Invite code not found or already used")
+    return {"revoked": code}

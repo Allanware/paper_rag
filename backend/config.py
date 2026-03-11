@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     jwt_secret: str = ""
     admin_username: str = "admin"
     admin_password: str = ""
+    allowed_origins: str = "http://localhost:5173"
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

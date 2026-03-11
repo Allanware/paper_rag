@@ -25,9 +25,26 @@ def client():
     return AsyncClient(transport=transport, base_url="http://test")
 
 
+async def _make_invite(client):
+    """Login as admin and create a single-use invite code."""
+    admin = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
+    token = admin.json()["token"]
+    resp = await client.post("/auth/invite", headers={"Authorization": f"Bearer {token}"})
+    return resp.json()["code"]
+
+
+async def _register(client, username, password="secret123"):
+    """Create an invite code and register a new user."""
+    code = await _make_invite(client)
+    return await client.post(
+        "/auth/register",
+        json={"username": username, "password": password, "invite_code": code},
+    )
+
+
 @pytest.mark.anyio
 async def test_register(client):
-    resp = await client.post("/auth/register", json={"username": "alice", "password": "secret123"})
+    resp = await _register(client, "alice", "secret123")
     assert resp.status_code == 200
     data = resp.json()
     assert "token" in data
@@ -36,29 +53,29 @@ async def test_register(client):
 
 @pytest.mark.anyio
 async def test_register_duplicate(client):
-    await client.post("/auth/register", json={"username": "bob", "password": "pw"})
-    resp = await client.post("/auth/register", json={"username": "bob", "password": "pw2"})
+    await _register(client, "bob", "testpw")
+    resp = await _register(client, "bob", "testpw2")
     assert resp.status_code == 409
 
 
 @pytest.mark.anyio
 async def test_login(client):
-    await client.post("/auth/register", json={"username": "carol", "password": "pw"})
-    resp = await client.post("/auth/login", json={"username": "carol", "password": "pw"})
+    await _register(client, "carol", "testpw")
+    resp = await client.post("/auth/login", json={"username": "carol", "password": "testpw"})
     assert resp.status_code == 200
     assert "token" in resp.json()
 
 
 @pytest.mark.anyio
 async def test_login_wrong_password(client):
-    await client.post("/auth/register", json={"username": "dave", "password": "pw"})
+    await _register(client, "dave", "testpw")
     resp = await client.post("/auth/login", json={"username": "dave", "password": "wrong"})
     assert resp.status_code == 401
 
 
 @pytest.mark.anyio
 async def test_me(client):
-    reg = await client.post("/auth/register", json={"username": "eve", "password": "pw"})
+    reg = await _register(client, "eve", "testpw")
     token = reg.json()["token"]
     resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
@@ -81,7 +98,7 @@ async def test_admin_login(client):
 
 @pytest.mark.anyio
 async def test_me_returns_int_id(client):
-    reg = await client.post("/auth/register", json={"username": "frank", "password": "pw"})
+    reg = await _register(client, "frank", "testpw")
     token = reg.json()["token"]
     resp = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
@@ -100,8 +117,8 @@ async def test_users_unauthenticated(client):
 @pytest.mark.anyio
 async def test_users_as_regular_user(client):
     # Register two regular users
-    r1 = await client.post("/auth/register", json={"username": "user_a", "password": "pw"})
-    await client.post("/auth/register", json={"username": "user_b", "password": "pw"})
+    r1 = await _register(client, "user_a", "testpw")
+    await _register(client, "user_b", "testpw")
     token = r1.json()["token"]
     resp = await client.get("/auth/users", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200
@@ -117,7 +134,7 @@ async def test_users_as_regular_user(client):
 
 @pytest.mark.anyio
 async def test_users_as_admin(client):
-    await client.post("/auth/register", json={"username": "user_c", "password": "pw"})
+    await _register(client, "user_c", "testpw")
     login = await client.post("/auth/login", json={"username": "admin", "password": "adminpw"})
     token = login.json()["token"]
     resp = await client.get("/auth/users", headers={"Authorization": f"Bearer {token}"})

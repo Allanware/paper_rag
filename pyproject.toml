@@ -17,6 +17,7 @@ dependencies = [
     "python-jose[cryptography]>=3.3",
     "passlib[bcrypt]>=1.7",
     "bibtexparser>=1.4.4",
+    "slowapi>=0.1.9",
 ]
 
 [dependency-groups]

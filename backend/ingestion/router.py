@@ -276,7 +276,7 @@ async def _ingest_pdf(
             chunk_count=0, title=paper.title, filename=pdf_path.name,
             warnings=warnings, error=str(e),
         ))
-        return {"paper_id": None, "title": paper.title, "chunks": 0, "error": f"Indexing failed: {e}", "warnings": warnings}
+        return {"paper_id": None, "title": paper.title, "chunks": 0, "error": "Indexing failed. Please try again.", "warnings": warnings}
 
     paper.chunk_count = len(chunks)
 
@@ -320,6 +320,8 @@ async def upload_pdf(
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
     dest = backend.config.settings.raw_dir / file.filename
     content = await file.read()
+    if len(content) > 100 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large. Maximum PDF size is 100 MB.")
     dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
 
@@ -380,7 +382,10 @@ async def parse_bib(
     if not file.filename or not file.filename.endswith(".bib"):
         raise HTTPException(status_code=400, detail="Only .bib files are accepted")
 
-    content = (await file.read()).decode("utf-8", errors="replace")
+    raw = await file.read()
+    if len(raw) > 1 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large. Maximum .bib size is 1 MB.")
+    content = raw.decode("utf-8", errors="replace")
     bib_db = bibtexparser.loads(content)
 
     entries: list[dict] = []
