@@ -57,7 +57,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleCreateProject = useCallback(async (name: string, description = "") => {
-    await createProject(name, description);
+    try {
+      await createProject(name, description);
+    } catch (err: any) {
+      const msg = err.response?.data?.detail || "Failed to create project";
+      alert(msg);
+      return;
+    }
     await refreshProjects();
     setScope(name);
   }, [refreshProjects, setScope]);

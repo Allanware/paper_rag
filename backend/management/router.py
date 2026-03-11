@@ -134,7 +134,10 @@ async def list_projects(user: dict = Depends(get_current_user)):
 @router.post("/projects")
 async def create_project(req: CreateProjectRequest, user: dict = Depends(get_current_user)):
     pm = get_project_manager()
-    result = pm.create(req.name, req.description or "")
+    try:
+        result = pm.create(req.name, req.description or "")
+    except ValueError:
+        raise HTTPException(status_code=409, detail=f"Project '{req.name}' already exists")
     db = get_auth_db()
     db.add_project_member(req.name, user["sub"], is_creator=True)
     return result
