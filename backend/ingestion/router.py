@@ -106,6 +106,11 @@ async def _ingest_pdf(
         parsed = None  # defer expensive parsing until after duplicate check
 
     # --- Step 3: Duplicate check (before expensive parsing/Crossref) ---
+    # If force re-ingest, we remember the old paper_id but defer deletion
+    # until after the replacement is successfully stored.  If ingestion
+    # fails, the old paper stays intact.
+    force_old_paper_id: str | None = None
+
     if not force:
         log_entry = log.get_by_doi(doi)
         existing = store.find_paper_by_doi(doi)
@@ -202,13 +207,12 @@ async def _ingest_pdf(
     else:
         existing = store.find_paper_by_doi(doi)
         if existing:
-            logger.info("Force re-ingest: deleting existing paper %s (DOI: %s)", existing["paper_id"], doi)
-            store.delete_paper(existing["paper_id"])
+            force_old_paper_id = existing["paper_id"]
+            logger.info("Force re-ingest: will replace paper %s (DOI: %s) after successful re-ingestion", force_old_paper_id, doi)
+            # Only delete the log entry so try_claim can succeed.
+            # Store, catalog, and project_papers are left intact until
+            # the replacement paper is confirmed in the store.
             log.delete(doi)
-            # Clean up stale scope metadata so _build_paper_list() doesn't
-            # show the paper in its old location after re-ingestion.
-            get_catalog().remove(doi)
-            get_project_manager().remove_paper_from_all(doi)
 
     # --- Step 3b: Claim DOI to prevent concurrent ingestion ---
     # Two workers can both pass the duplicate check above; this atomic claim
@@ -301,6 +305,14 @@ async def _ingest_pdf(
         return {"paper_id": None, "title": paper.title, "chunks": 0, "error": "Indexing failed. Please try again.", "warnings": warnings}
 
     paper.chunk_count = len(chunks)
+
+    # --- Step 7: If force re-ingest, clean up the old paper now that
+    # the replacement is safely stored. ---
+    if force_old_paper_id:
+        store.delete_paper(force_old_paper_id)
+        get_catalog().remove(doi)
+        get_project_manager().remove_paper_from_all(doi)
+        logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
 
     log.record(IngestionRecord(
         doi=doi,
