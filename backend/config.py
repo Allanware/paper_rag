@@ -8,8 +8,6 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_auth_token: str = ""
     anthropic_base_url: str = ""
-    telegram_bot_token: str = ""
-    telegram_allowed_user_ids: list[int] = []
     llm_model: str = "claude-sonnet-4-6"
     llm_temperature: float = 0.1
     verifier_model: str = "claude-haiku-4-5-20251001"

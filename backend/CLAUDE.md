@@ -1,17 +1,16 @@
 # Backend
 
-FastAPI application serving the RAG API, Telegram bot, and (in production) the frontend static build.
+FastAPI application serving the RAG API and (in production) the frontend static build.
 
 ## Structure
 
 ```
-main.py              # FastAPI app, CORS, Telegram bot lifespan, serves frontend/dist/
+main.py              # FastAPI app, CORS, serves frontend/dist/
 config.py            # Settings from .env (pydantic-settings)
 models.py            # Dataclasses: Paper, ChunkMetadata, SearchResult, etc.
 ingestion/           # PDF parsing, chunking, embedding, storage (see ingestion/CLAUDE.md)
 retrieval/           # 5-stage query pipeline (see retrieval/CLAUDE.md)
 management/          # Project/paper CRUD (see management/CLAUDE.md)
-telegram/            # Telegram bot (see telegram/CLAUDE.md)
 auth/                # Authentication & authorization (see above)
 ```
 
@@ -25,8 +24,6 @@ JWT + SQLite auth system in `auth/` subpackage:
 - `auth/router.py` — `/auth/register`, `/auth/login`, `/auth/me`
 
 Admin seeded on startup from `ADMIN_USERNAME` + `ADMIN_PASSWORD` env vars.
-Telegram bot is disabled (will be re-integrated later).
-
 ## Conventions
 
 - Python 3.12+, managed with `uv`
@@ -46,8 +43,6 @@ All settings via `.env` (loaded by pydantic-settings in `config.py`):
 | `ANTHROPIC_API_KEY` | Direct Anthropic API key |
 | `ANTHROPIC_AUTH_TOKEN` | Bearer token (proxy auth, takes precedence if `base_url` set) |
 | `ANTHROPIC_BASE_URL` | Custom API endpoint (proxy) |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token |
-| `TELEGRAM_ALLOWED_USER_IDS` | JSON list of allowed Telegram user IDs |
 | `LLM_MODEL` | Model name for generation and feedback (default: `claude-sonnet-4-6`) |
 | `VERIFIER_MODEL` | Model for citation verification (default: `claude-haiku-4-5-20251001`) |
 | `LLM_TEMPERATURE` | LLM temperature for generation/feedback/verification (default: `0.1`) |

@@ -41,7 +41,6 @@ See sub-directory CLAUDE.md files for details on each area:
   - `backend/ingestion/CLAUDE.md` — PDF parsing, chunking, embedding, storage
   - `backend/retrieval/CLAUDE.md` — 5-stage retrieval pipeline
   - `backend/management/CLAUDE.md` — Project/paper CRUD, metadata layers
-  - `backend/telegram/CLAUDE.md` — Telegram bot commands and behavior
 - `frontend/CLAUDE.md` — React UI (query, upload, library pages)
 - `scripts/CLAUDE.md` — Bulk ingestion and migration scripts
 
