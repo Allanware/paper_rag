@@ -263,8 +263,8 @@ async def delete_paper(
             detail=f"Paper exists in multiple locations: {locations}. Specify ?project= to remove from one.",
         )
 
-    # Scoped removal: remove paper from a specific project only
-    if project:
+    # Scoped removal: remove paper from a specific project only (when truly shared)
+    if project and is_shared:
         # Authorization: admin or member of the target project
         if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
             raise HTTPException(status_code=403, detail="Not a member of this project")
@@ -275,9 +275,14 @@ async def delete_paper(
         pm.remove_paper(project, paper_doi)
         return {"paper_id": paper_id, "removed_from": project}
 
-    # Single-location paper: full delete
-    # Authorization: admin for core, member for project
-    if not user.get("is_admin"):
+    # Single-location paper (or ?project= targeting the only location): full delete
+    # When ?project= is given for the paper's sole project, authorize against that project
+    if project:
+        if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+            raise HTTPException(status_code=403, detail="Not a member of this project")
+        if project not in non_core_projects:
+            raise HTTPException(status_code=404, detail=f"Paper not found in project '{project}'")
+    elif not user.get("is_admin"):
         if is_core:
             raise HTTPException(status_code=403, detail="Only admin can delete core papers")
         authorized = any(db.is_project_member(proj_name, user["sub"]) for proj_name in non_core_projects)
@@ -360,11 +365,12 @@ async def remove_member(name: str, user_id: int, new_creator_id: int | None = No
             db.transfer_creator(name, new_creator["id"])
             return {"removed": user_id, "new_creator": new_creator["username"]}
         else:
-            # No members left — delete the project entirely
+            # No members left — clean up papers, then delete the project entirely
+            deleted_papers = cleanup_project_papers(name)
             pm = get_project_manager()
             pm.delete(name)
             db.delete_project_members(name)
-            return {"removed": user_id, "project_deleted": True}
+            return {"removed": user_id, "project_deleted": True, "deleted_papers": deleted_papers}
 
     db.remove_project_member(name, user_id)
     return {"removed": user_id}

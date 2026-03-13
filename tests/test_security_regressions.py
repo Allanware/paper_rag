@@ -413,6 +413,44 @@ class TestDeletePaperScopeAware:
         mock_store.delete_paper.assert_called_once_with("single-paper-1")
 
     @pytest.mark.anyio
+    async def test_delete_single_project_paper_with_param_full_delete(self, client):
+        """Paper in 1 project, DELETE with ?project= → still full delete (not orphan)."""
+        from unittest.mock import patch, MagicMock
+
+        admin = await _admin_token(client)
+
+        fake_paper = {
+            "paper_id": "single-paper-2",
+            "paper_doi": "10.1234/single2",
+            "projects": ["proj-only"],
+        }
+
+        mock_store = MagicMock()
+        mock_store.list_papers.return_value = [fake_paper]
+        mock_store.find_paper_by_doi.return_value = fake_paper
+        mock_store.delete_paper.return_value = 4
+
+        mock_log = MagicMock()
+        mock_catalog = MagicMock()
+        mock_pm = MagicMock()
+
+        with patch("backend.management.router.get_store", return_value=mock_store), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
+             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+            resp = await client.delete(
+                "/papers/single-paper-2?project=proj-only",
+                headers=_auth(admin),
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["deleted_chunks"] == 4
+        # Must be a full delete, not a scoped detach
+        mock_store.delete_paper.assert_called_once_with("single-paper-2")
+        mock_store.remove_project_from_paper.assert_not_called()
+
+    @pytest.mark.anyio
     async def test_delete_core_paper_admin_full_delete(self, client):
         """Admin deletes core-only paper → full delete."""
         from unittest.mock import patch, MagicMock
@@ -449,7 +487,43 @@ class TestDeletePaperScopeAware:
 
 
 # ===========================================================================
-# 7. EMPTY JWT_SECRET STARTUP GUARD
+# 7. KICK LAST MEMBER CLEANS UP PROJECT PAPERS
+# ===========================================================================
+
+class TestKickLastMemberCleanup:
+    @pytest.mark.anyio
+    async def test_kick_last_member_cleans_up_papers(self, client):
+        """Admin kicking the last member should clean up project papers before deleting."""
+        from unittest.mock import patch
+
+        admin = await _admin_token(client)
+        owner = await _register(client, "kickclean_owner")
+
+        await client.post("/projects", json={"name": "kickclean-proj"}, headers=_auth(owner))
+
+        me_resp = await client.get("/auth/me", headers=_auth(owner))
+        owner_id = me_resp.json()["id"]
+
+        members = (await client.get(
+            "/projects/kickclean-proj/members", headers=_auth(admin)
+        )).json()
+        creator_id = next(m["id"] for m in members if m["username"] == "kickclean_owner")
+
+        with patch("backend.management.router.cleanup_project_papers") as mock_cleanup:
+            mock_cleanup.return_value = 2
+            resp = await client.delete(
+                f"/projects/kickclean-proj/members/{creator_id}",
+                headers=_auth(admin),
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["project_deleted"] is True
+        assert resp.json()["deleted_papers"] == 2
+        mock_cleanup.assert_called_once_with("kickclean-proj")
+
+
+# ===========================================================================
+# 8. EMPTY JWT_SECRET STARTUP GUARD
 # ===========================================================================
 
 class TestJwtSecretGuard:
