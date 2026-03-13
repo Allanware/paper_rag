@@ -7,6 +7,7 @@ from backend.auth.dependencies import get_current_user, require_admin
 from backend.auth.tokens import create_token
 from backend.config import settings
 from backend.ingestion.dependencies import get_auth_db, get_project_manager
+from backend.management.router import cleanup_project_papers
 from backend.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -92,7 +93,8 @@ def delete_user(user_id: int, admin: dict = Depends(require_admin)):
             # Transfer creator to earliest member
             db.transfer_creator(project_name, other_members[0]["id"])
         else:
-            # No members left — delete the project
+            # No members left — delete the project and its papers
+            cleanup_project_papers(project_name)
             pm.delete(project_name)
             db.delete_project_members(project_name)
             deleted_projects.append(project_name)

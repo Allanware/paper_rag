@@ -295,6 +295,45 @@ class TestOptionalAuth:
         )
         assert resp.status_code == 403
 
+    @pytest.mark.anyio
+    async def test_query_feedback_loop_enforces_core_only(self, client):
+        """Non-admin unscoped query must pass core_only=True to the feedback loop's retrieve calls,
+        even when the request sends core_only=False."""
+        from unittest.mock import patch, MagicMock
+        from backend.models import SearchResult
+
+        result = SearchResult(
+            text="chunk",
+            metadata={"paper_id": "p1", "chunk_index": 0, "paper_authors": "A, 2023",
+                       "section_path": "Intro", "paper_title": "T"},
+            score=0.9,
+        )
+
+        captured_feedback_kwargs = {}
+
+        def spy_feedback_loop(question, answer, results, **kwargs):
+            captured_feedback_kwargs.update(kwargs)
+            return answer, results
+
+        mock_llm_response = MagicMock()
+        mock_llm_response.content = [MagicMock(text="answer [A, 2023]")]
+
+        token = await _register(client, "fb_user")
+        with patch("backend.retrieval.router.retrieve", return_value=[result]), \
+             patch("backend.retrieval.router.generate_answer", return_value="answer [A, 2023]"), \
+             patch("backend.retrieval.router.self_feedback_loop", side_effect=spy_feedback_loop) as mock_fb, \
+             patch("backend.retrieval.router.verify_citations", return_value="answer [A, 2023]"):
+            resp = await client.post(
+                "/query",
+                json={"question": "test?", "core_only": False},
+                headers=_auth(token),
+            )
+
+        assert resp.status_code == 200
+        mock_fb.assert_called_once()
+        assert captured_feedback_kwargs["core_only"] is True, \
+            f"feedback loop received core_only={captured_feedback_kwargs['core_only']}, expected True"
+
 
 # ===========================================================================
 # 5. PROJECT ACCESS CONTROL EDGE CASES

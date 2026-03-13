@@ -96,7 +96,7 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
 
     # Stage 4: Self-feedback re-retrieval loop
     answer, results = self_feedback_loop(
-        req.question, answer, results, project=req.project, core_only=req.core_only,
+        req.question, answer, results, project=req.project, core_only=core_only,
     )
 
     # Stage 5: Citation verification

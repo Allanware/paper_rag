@@ -143,16 +143,17 @@ async def create_project(req: CreateProjectRequest, user: dict = Depends(get_cur
     return result
 
 
-@router.delete("/projects/{name}")
-async def delete_project(name: str, user: dict = Depends(get_current_user)):
-    db = get_auth_db()
-    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
-        raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
+def cleanup_project_papers(name: str) -> int:
+    """Remove store/log/PDF artifacts for papers belonging to a project.
+
+    For papers exclusive to this project, performs a full delete (Chroma, BM25,
+    ingestion log, raw PDF).  For shared papers, just removes the project tag.
+    Returns the number of papers fully deleted.
+    """
     pm = get_project_manager()
     store = get_store()
     log = get_ingestion_log()
 
-    # Clean up papers that belong to this project
     project_dois = pm.get_paper_dois(name)
     deleted_papers = 0
     for doi in project_dois:
@@ -175,7 +176,18 @@ async def delete_project(name: str, user: dict = Depends(get_current_user)):
         else:
             # Paper shared with other projects/core — just remove this project
             store.remove_project_from_paper(p["paper_id"], name)
+    return deleted_papers
 
+
+@router.delete("/projects/{name}")
+async def delete_project(name: str, user: dict = Depends(get_current_user)):
+    db = get_auth_db()
+    if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
+        raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
+
+    deleted_papers = cleanup_project_papers(name)
+
+    pm = get_project_manager()
     deleted = pm.delete(name)
     if deleted:
         db.delete_project_members(name)
