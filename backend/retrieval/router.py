@@ -81,8 +81,12 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
         db = get_auth_db()
         if not user.get("is_admin") and not db.is_project_member(req.project, user["sub"]):
             raise HTTPException(status_code=403, detail="Not a member of this project")
+    # Without a project scope, restrict to core papers unless admin
+    core_only = req.core_only
+    if not req.project and not (user and user.get("is_admin")):
+        core_only = True
     # Stage 1-2: Hybrid retrieval + reranking
-    results = retrieve(req.question, top_k=req.top_k, project=req.project, core_only=req.core_only)
+    results = retrieve(req.question, top_k=req.top_k, project=req.project, core_only=core_only)
 
     if not results:
         return {"answer": "No relevant papers found.", "references": []}

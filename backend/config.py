@@ -67,3 +67,6 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+if not settings.jwt_secret:
+    raise RuntimeError("JWT_SECRET must be set in .env — generate with: openssl rand -base64 32")

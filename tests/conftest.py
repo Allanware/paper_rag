@@ -17,6 +17,7 @@ def isolate_tests(tmp_path, monkeypatch):
     backend.config.settings = backend.config.Settings(
         data_dir=data_dir,
         telegram_bot_token="",
+        jwt_secret="test-secret",
     )
 
     from backend.ingestion import dependencies

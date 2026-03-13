@@ -315,6 +315,8 @@ async def upload_pdf(
     db = get_auth_db()
     if core and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
+    if not core and not project and not user.get("is_admin"):
+        raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -358,6 +360,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     db = get_auth_db()
     if core and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
+    if not core and not project and not user.get("is_admin"):
+        raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
     doi = extract_doi(doi_input)

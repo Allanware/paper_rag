@@ -209,9 +209,12 @@ class AuthDB:
 
     def delete_user(self, user_id: int) -> None:
         with self._lock:
-            # Clear invite code FK references before deleting user
-            self._conn.execute("UPDATE invite_codes SET used_by = NULL, used_at = NULL WHERE used_by = ?", (user_id,))
-            self._conn.execute("DELETE FROM invite_codes WHERE created_by = ?", (user_id,))
+            # Delete codes consumed by this user (they served their purpose)
+            self._conn.execute("DELETE FROM invite_codes WHERE used_by = ?", (user_id,))
+            # Delete unused codes created by this user
+            self._conn.execute("DELETE FROM invite_codes WHERE created_by = ? AND used_by IS NULL", (user_id,))
+            # Re-assign remaining codes (created by user, used by others) to admin
+            self._conn.execute("UPDATE invite_codes SET created_by = (SELECT id FROM users WHERE is_admin = 1 LIMIT 1) WHERE created_by = ?", (user_id,))
             self._conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
             self._conn.commit()
 
@@ -263,17 +266,13 @@ class AuthDB:
     def validate_and_use_invite_code(self, code: str, user_id: int) -> bool:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
-            row = self._conn.execute(
-                "SELECT id, used_by FROM invite_codes WHERE code = ?", (code,)
-            ).fetchone()
-            if row is None or row["used_by"] is not None:
-                return False
-            self._conn.execute(
-                "UPDATE invite_codes SET used_by = ?, used_at = ? WHERE id = ?",
-                (user_id, now, row["id"]),
+            # Atomic: only updates if code exists AND is unused
+            cur = self._conn.execute(
+                "UPDATE invite_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by IS NULL",
+                (user_id, now, code),
             )
             self._conn.commit()
-        return True
+        return cur.rowcount == 1
 
     def delete_invite_code(self, code: str) -> bool:
         with self._lock:
