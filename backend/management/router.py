@@ -313,6 +313,7 @@ async def delete_paper(
 
 @router.get("/projects/{name}/members")
 async def list_members(name: str, user: dict = Depends(get_current_user)):
+    _require_project_exists(name)
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_member(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
@@ -338,6 +339,7 @@ async def add_member(name: str, req: AddMemberRequest, user: dict = Depends(get_
 @router.post("/projects/{name}/transfer")
 async def transfer_creator(name: str, req: TransferCreatorRequest, user: dict = Depends(get_current_user)):
     """Creator picks a new creator and leaves the project. Admin can also transfer."""
+    _require_project_exists(name)
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can transfer")
@@ -356,6 +358,7 @@ async def transfer_creator(name: str, req: TransferCreatorRequest, user: dict = 
 
 @router.delete("/projects/{name}/members/{user_id}")
 async def remove_member(name: str, user_id: int, new_creator_id: int | None = None, user: dict = Depends(get_current_user)):
+    _require_project_exists(name)
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can remove members")

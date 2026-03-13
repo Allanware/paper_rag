@@ -350,6 +350,7 @@ async def _ingest_pdf(
 
     # --- Step 7: If force re-ingest, clean up the old paper now that
     # the replacement is safely stored. ---
+    force_cleanup_failed = False
     if force_old_paper_id:
         try:
             store.delete_paper(force_old_paper_id)
@@ -357,7 +358,9 @@ async def _ingest_pdf(
             get_project_manager().remove_paper_from_all(doi)
             logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
         except Exception as e:
+            force_cleanup_failed = True
             logger.error("Force re-ingest cleanup failed for %s (old paper %s may need manual removal): %s", doi, force_old_paper_id, e)
+            warnings.append(f"Replacement ingested but old paper cleanup failed: {e}")
         finally:
             log.force_release(doi)
 
@@ -402,6 +405,9 @@ async def upload_pdf(
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
     if not core and not project and not user.get("is_admin"):
         raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
+    # Admin with neither flag defaults to core (chunks get CORE_MARKER)
+    if not core and not project and user.get("is_admin"):
+        core = True
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
     if project and get_project_manager().get(project) is None:
@@ -456,6 +462,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
     if not core and not project and not user.get("is_admin"):
         raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
+    if not core and not project and user.get("is_admin"):
+        core = True
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
     if project and get_project_manager().get(project) is None:
