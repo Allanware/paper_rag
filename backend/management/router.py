@@ -11,6 +11,13 @@ from backend.models import CORE_MARKER
 router = APIRouter(tags=["management"])
 
 
+def _require_project_exists(name: str) -> None:
+    """Raise 404 if the project does not exist on disk."""
+    pm = get_project_manager()
+    if pm.get(name) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{name}' does not exist")
+
+
 class CreateProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
     description: str = ""
@@ -314,6 +321,7 @@ async def list_members(name: str, user: dict = Depends(get_current_user)):
 
 @router.post("/projects/{name}/members")
 async def add_member(name: str, req: AddMemberRequest, user: dict = Depends(get_current_user)):
+    _require_project_exists(name)
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can add members")
@@ -333,6 +341,8 @@ async def transfer_creator(name: str, req: TransferCreatorRequest, user: dict = 
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can transfer")
+    if req.new_creator_id == user["sub"]:
+        raise HTTPException(status_code=400, detail="Cannot transfer ownership to yourself")
     if not db.is_project_member(name, req.new_creator_id):
         raise HTTPException(status_code=400, detail="New creator must be an existing member")
     caller_is_creator = db.is_project_creator(name, user["sub"])

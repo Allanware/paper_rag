@@ -363,6 +363,8 @@ async def upload_pdf(
         raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
+    if project and get_project_manager().get(project) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project}' does not exist")
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
     # Use a UUID temp name so concurrent uploads with the same filename
     # don't overwrite each other's bytes.
@@ -413,6 +415,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
+    if project and get_project_manager().get(project) is None:
+        raise HTTPException(status_code=404, detail=f"Project '{project}' does not exist")
     doi = extract_doi(doi_input)
     if not doi:
         return {"error": "Invalid DOI"}
