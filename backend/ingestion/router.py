@@ -351,11 +351,15 @@ async def _ingest_pdf(
     # --- Step 7: If force re-ingest, clean up the old paper now that
     # the replacement is safely stored. ---
     if force_old_paper_id:
-        store.delete_paper(force_old_paper_id)
-        get_catalog().remove(doi)
-        get_project_manager().remove_paper_from_all(doi)
-        log.force_release(doi)
-        logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
+        try:
+            store.delete_paper(force_old_paper_id)
+            get_catalog().remove(doi)
+            get_project_manager().remove_paper_from_all(doi)
+            logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
+        except Exception as e:
+            logger.error("Force re-ingest cleanup failed for %s (old paper %s may need manual removal): %s", doi, force_old_paper_id, e)
+        finally:
+            log.force_release(doi)
 
     log.record(IngestionRecord(
         doi=doi,
