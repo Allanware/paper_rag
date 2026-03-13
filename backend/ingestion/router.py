@@ -393,6 +393,8 @@ async def upload_pdf(
 ):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+    if core and project:
+        raise HTTPException(status_code=400, detail="Cannot specify both core=true and project")
     db = get_auth_db()
     if force and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can force re-ingest")
@@ -445,6 +447,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     project = body.get("project")
     core = body.get("core", False)
     force = body.get("force", False)
+    if core and project:
+        raise HTTPException(status_code=400, detail="Cannot specify both core=true and project")
     db = get_auth_db()
     if force and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can force re-ingest")
