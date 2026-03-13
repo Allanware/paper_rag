@@ -73,26 +73,30 @@ def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
 
 
 async def _ingest_pdf(
-    pdf_path: Path, project: str | None = None, doi: str | None = None, force: bool = False,
+    pdf_path: Path | None, project: str | None = None, doi: str | None = None, force: bool = False,
 ) -> dict:
     """Shared ingestion logic for PDF upload and DOI add.
 
-    Flow: resolve DOI → check duplicate → resolve Crossref metadata → parse PDF → chunk → store.
-    DOI resolution and duplicate checks happen BEFORE expensive Docling parsing.
+    Flow: resolve DOI → check duplicate → fetch PDF (if needed) → resolve Crossref metadata → parse PDF → chunk → store.
+    DOI resolution and duplicate checks happen BEFORE expensive PDF fetch/parsing.
+
+    ``pdf_path`` may be None when called from ``add_by_doi``; the PDF is
+    fetched after the duplicate check so that existing/shared/moved papers
+    never trigger a fetch at all.
     """
     warnings: list[str] = []
     log = get_ingestion_log()
     store = get_store()
 
     # --- Step 1: Resolve DOI (cheap, before expensive parsing) ---
-    if not doi:
+    if not doi and pdf_path:
         doi = extract_doi_from_raw_pdf(pdf_path)
         if doi:
             logger.info("Extracted DOI from raw PDF bytes: %s", doi)
 
     # --- Step 2: DOI required gate ---
     # If still no DOI, parse the full PDF as last resort
-    if not doi:
+    if not doi and pdf_path:
         parsed = parse_pdf(pdf_path)
         doi = parsed.metadata.get("doi")
         if not doi:
@@ -102,6 +106,8 @@ async def _ingest_pdf(
             )
             return {"paper_id": None, "title": parsed.title, "chunks": 0, "error": error_msg}
         logger.info("Extracted DOI from parsed PDF text: %s", doi)
+    elif not doi:
+        return {"paper_id": None, "title": "", "chunks": 0, "error": "No DOI provided and no PDF to extract from."}
     else:
         parsed = None  # defer expensive parsing until after duplicate check
 
@@ -237,6 +243,22 @@ async def _ingest_pdf(
             "duplicate": True,
             "message": f"Paper with DOI {doi} is already being ingested by another worker.",
         }
+
+    # --- Step 3c: Fetch PDF if not already provided (add_by_doi path) ---
+    # Deferred until after duplicate/share/move checks so that existing
+    # papers never trigger a fetch.
+    if pdf_path is None:
+        pdf_path = await fetch_pdf_for_doi(doi)
+        if not pdf_path:
+            if force_old_paper_id:
+                log.force_release(doi)
+            else:
+                log.record(IngestionRecord(
+                    doi=doi, paper_id="", status="failed",
+                    chunk_count=0, title="", filename="",
+                    warnings=warnings, error="PDF fetch failed",
+                ))
+            return {"error": "Could not fetch PDF from any open-access source. Please upload manually.", "doi": doi}
 
     # --- Step 4: Resolve metadata via Crossref ---
     paper_meta: dict = {"title": "", "authors": [], "year": 0, "journal": "", "doi": doi}
@@ -434,11 +456,7 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     if not doi:
         return {"error": "Invalid DOI"}
 
-    pdf_path = await fetch_pdf_for_doi(doi)
-    if not pdf_path:
-        return {"error": "Could not fetch PDF from any open-access source. Please upload manually.", "doi": doi}
-
-    result = await _ingest_pdf(pdf_path, project=project, doi=doi, force=force)
+    result = await _ingest_pdf(None, project=project, doi=doi, force=force)
     _route_paper(result, project=project, core=core)
     return result
 
