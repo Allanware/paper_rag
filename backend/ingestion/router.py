@@ -209,16 +209,19 @@ async def _ingest_pdf(
         if existing:
             force_old_paper_id = existing["paper_id"]
             logger.info("Force re-ingest: will replace paper %s (DOI: %s) after successful re-ingestion", force_old_paper_id, doi)
-            # Only delete the log entry so try_claim can succeed.
-            # Store, catalog, and project_papers are left intact until
-            # the replacement paper is confirmed in the store.
-            log.delete(doi)
+            # Don't touch the log — the old success record stays visible
+            # so the paper remains in _build_paper_list() throughout.
+            # If ingestion fails, nothing changes.  If it succeeds,
+            # log.record(success) atomically overwrites the old entry.
 
     # --- Step 3b: Claim DOI to prevent concurrent ingestion ---
     # Two workers can both pass the duplicate check above; this atomic claim
     # ensures only one proceeds.  The loser gets a duplicate response before
     # any expensive work (Crossref, parsing, embedding) begins.
-    if not log.try_claim(doi):
+    # Skip for force re-ingest of an existing paper: the old success record
+    # stays in place (not deleted), and force is admin-only so the race
+    # protection is unnecessary.
+    if not force_old_paper_id and not log.try_claim(doi):
         return {
             "paper_id": None,
             "title": "",
@@ -242,11 +245,14 @@ async def _ingest_pdf(
     if parsed.error:
         warnings.append(f"PDF parsing error: {parsed.error}")
         if not parsed.sections:
-            log.record(IngestionRecord(
-                doi=doi, paper_id="", status="failed",
-                chunk_count=0, title=parsed.title, filename=pdf_path.name,
-                warnings=warnings, error=parsed.error,
-            ))
+            # Don't overwrite the old success record on force re-ingest
+            # failure — the original paper must stay visible.
+            if not force_old_paper_id:
+                log.record(IngestionRecord(
+                    doi=doi, paper_id="", status="failed",
+                    chunk_count=0, title=parsed.title, filename=pdf_path.name,
+                    warnings=warnings, error=parsed.error,
+                ))
             return {"paper_id": None, "title": parsed.title, "chunks": 0, "warnings": warnings, "error": parsed.error}
 
     # Use Crossref title if available, fall back to parsed title
@@ -269,11 +275,12 @@ async def _ingest_pdf(
 
     chunks = chunk_sections(parsed.sections)
     if not chunks:
-        log.record(IngestionRecord(
-            doi=doi, paper_id=paper_id, status="failed",
-            chunk_count=0, title=paper.title, filename=pdf_path.name,
-            warnings=warnings, error="No chunks extracted",
-        ))
+        if not force_old_paper_id:
+            log.record(IngestionRecord(
+                doi=doi, paper_id=paper_id, status="failed",
+                chunk_count=0, title=paper.title, filename=pdf_path.name,
+                warnings=warnings, error="No chunks extracted",
+            ))
         return {"paper_id": paper_id, "title": paper.title, "chunks": 0, "warnings": warnings}
 
     texts = [c["text"] for c in chunks]
@@ -297,11 +304,12 @@ async def _ingest_pdf(
         store.add_chunks(texts, metadatas)
     except Exception as e:
         logger.error("Embedding/storage failed for %s: %s", doi, e)
-        log.record(IngestionRecord(
-            doi=doi, paper_id=paper_id, status="failed",
-            chunk_count=0, title=paper.title, filename=pdf_path.name,
-            warnings=warnings, error=str(e),
-        ))
+        if not force_old_paper_id:
+            log.record(IngestionRecord(
+                doi=doi, paper_id=paper_id, status="failed",
+                chunk_count=0, title=paper.title, filename=pdf_path.name,
+                warnings=warnings, error=str(e),
+            ))
         return {"paper_id": None, "title": paper.title, "chunks": 0, "error": "Indexing failed. Please try again.", "warnings": warnings}
 
     paper.chunk_count = len(chunks)
