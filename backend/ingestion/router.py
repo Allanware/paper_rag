@@ -206,6 +206,19 @@ async def _ingest_pdf(
             store.delete_paper(existing["paper_id"])
             log.delete(doi)
 
+    # --- Step 3b: Claim DOI to prevent concurrent ingestion ---
+    # Two workers can both pass the duplicate check above; this atomic claim
+    # ensures only one proceeds.  The loser gets a duplicate response before
+    # any expensive work (Crossref, parsing, embedding) begins.
+    if not log.try_claim(doi):
+        return {
+            "paper_id": None,
+            "title": "",
+            "chunks": 0,
+            "duplicate": True,
+            "message": f"Paper with DOI {doi} is already being ingested by another worker.",
+        }
+
     # --- Step 4: Resolve metadata via Crossref ---
     paper_meta: dict = {"title": "", "authors": [], "year": 0, "journal": "", "doi": doi}
     try:
@@ -248,7 +261,12 @@ async def _ingest_pdf(
 
     chunks = chunk_sections(parsed.sections)
     if not chunks:
-        return {"paper_id": paper_id, "title": paper.title, "chunks": 0}
+        log.record(IngestionRecord(
+            doi=doi, paper_id=paper_id, status="failed",
+            chunk_count=0, title=paper.title, filename=pdf_path.name,
+            warnings=warnings, error="No chunks extracted",
+        ))
+        return {"paper_id": paper_id, "title": paper.title, "chunks": 0, "warnings": warnings}
 
     texts = [c["text"] for c in chunks]
     metadatas = [

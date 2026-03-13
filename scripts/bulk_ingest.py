@@ -87,28 +87,17 @@ def find_pdf(paper: dict, raw_dir: Path) -> Path | None:
 
 
 def load_core_papers() -> list[dict]:
-    """Load the master paper list from data/core_papers.json."""
-    import backend.config
-    path = backend.config.settings.core_papers_path
-    if not path.exists():
-        # Fallback: try legacy skala_papers.json
-        legacy = SCRIPTS_DIR / "skala_papers.json"
-        if legacy.exists():
-            with open(legacy) as f:
-                return json.load(f)
-        return []
-    with open(path) as f:
-        return json.load(f)
+    """Load the master paper list from the catalog (SQLite)."""
+    from backend.ingestion.dependencies import get_catalog
+    return get_catalog().list_all()
 
 
 def save_core_papers(papers: list[dict]) -> None:
-    """Save the master paper list to data/core_papers.json."""
-    import backend.config
-    path = backend.config.settings.core_papers_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(papers, f, indent=2, ensure_ascii=False)
-    logger.info("Saved %d papers to %s", len(papers), path)
+    """Merge papers into the catalog (SQLite). Deduplicates by DOI."""
+    from backend.ingestion.dependencies import get_catalog
+    catalog = get_catalog()
+    added = catalog.merge(papers)
+    logger.info("Merged papers into catalog (%d new, %d total)", added, len(catalog.list_all()))
 
 
 def _merge_papers(existing: list[dict], new_papers: list[dict]) -> list[dict]:

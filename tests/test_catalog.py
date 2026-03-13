@@ -1,15 +1,19 @@
-import json
 import pytest
 from backend.ingestion.catalog import PaperCatalog
+from backend.metadata_db import MetadataDB
+
+
+def _make_catalog(tmp_path, name="test.db"):
+    return PaperCatalog(MetadataDB(tmp_path / name))
 
 
 def test_load_empty(tmp_path):
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    catalog = _make_catalog(tmp_path)
     assert catalog.list_all() == []
 
 
 def test_append_and_list(tmp_path):
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    catalog = _make_catalog(tmp_path)
     catalog.append({
         "doi": "10.1234/test",
         "title": "Test Paper",
@@ -26,7 +30,7 @@ def test_append_and_list(tmp_path):
 
 
 def test_append_deduplicates_by_doi(tmp_path):
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    catalog = _make_catalog(tmp_path)
     entry = {
         "doi": "10.1234/dup",
         "title": "Paper",
@@ -43,7 +47,7 @@ def test_append_deduplicates_by_doi(tmp_path):
 
 
 def test_get_by_doi(tmp_path):
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    catalog = _make_catalog(tmp_path)
     catalog.append({
         "doi": "10.1234/find",
         "title": "Find Me",
@@ -61,7 +65,7 @@ def test_get_by_doi(tmp_path):
 
 
 def test_merge_papers(tmp_path):
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    catalog = _make_catalog(tmp_path)
     existing = [
         {"doi": "10.1/a", "title": "A", "year": 2020, "journal": "", "authors": [],
          "source": "skala", "author_position": "first", "pmid": ""},
@@ -80,8 +84,8 @@ def test_merge_papers(tmp_path):
 
 
 def test_persistence(tmp_path):
-    path = tmp_path / "core_papers.json"
-    cat1 = PaperCatalog(path)
+    db_path = tmp_path / "persist.db"
+    cat1 = PaperCatalog(MetadataDB(db_path))
     cat1.append({
         "doi": "10.1/persist",
         "title": "Persist",
@@ -92,12 +96,5 @@ def test_persistence(tmp_path):
         "author_position": "n/a",
         "pmid": "",
     })
-    cat2 = PaperCatalog(path)
+    cat2 = PaperCatalog(MetadataDB(db_path))
     assert len(cat2.list_all()) == 1
-
-
-def test_corrupt_file(tmp_path):
-    path = tmp_path / "core_papers.json"
-    path.write_text("not valid json{{{")
-    catalog = PaperCatalog(path)
-    assert catalog.list_all() == []

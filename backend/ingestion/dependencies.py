@@ -11,10 +11,12 @@ from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.reranker import Reranker
 from backend.ingestion.store import DocumentStore
 from backend.management.projects import ProjectManager
+from backend.metadata_db import MetadataDB
 
 logger = logging.getLogger(__name__)
 
 _auth_db: AuthDB | None = None
+_metadata_db: MetadataDB | None = None
 _embedder: Embedder | None = None
 _store: DocumentStore | None = None
 _bm25_index: BM25Index | None = None
@@ -30,6 +32,13 @@ def get_auth_db() -> AuthDB:
     if _auth_db is None:
         _auth_db = AuthDB(backend.config.settings.users_db_path)
     return _auth_db
+
+
+def get_metadata_db() -> MetadataDB:
+    global _metadata_db
+    if _metadata_db is None:
+        _metadata_db = MetadataDB(backend.config.settings.metadata_db_path)
+    return _metadata_db
 
 
 def get_embedder() -> Embedder:
@@ -78,27 +87,28 @@ def get_reranker() -> Reranker | None:
 def get_ingestion_log() -> IngestionLog:
     global _ingestion_log
     if _ingestion_log is None:
-        _ingestion_log = IngestionLog(backend.config.settings.ingestion_log_path)
+        _ingestion_log = IngestionLog(get_metadata_db())
     return _ingestion_log
 
 
 def get_catalog() -> PaperCatalog:
     global _catalog
     if _catalog is None:
-        _catalog = PaperCatalog(backend.config.settings.core_papers_path)
+        _catalog = PaperCatalog(get_metadata_db())
     return _catalog
 
 
 def get_project_manager() -> ProjectManager:
     global _project_manager
     if _project_manager is None:
-        _project_manager = ProjectManager(backend.config.settings.projects_dir)
+        _project_manager = ProjectManager(backend.config.settings.projects_dir, get_metadata_db())
     return _project_manager
 
 
 def reset():
-    global _auth_db, _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
+    global _auth_db, _metadata_db, _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
     _auth_db = None
+    _metadata_db = None
     _embedder = None
     _store = None
     _bm25_index = None

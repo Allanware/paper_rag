@@ -3,12 +3,14 @@ from unittest.mock import patch
 from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.management.projects import ProjectManager
+from backend.metadata_db import MetadataDB
 from backend.models import IngestionRecord
 
 
 def _setup(tmp_path):
     """Set up catalog, log, and project manager with test data."""
-    catalog = PaperCatalog(tmp_path / "core_papers.json")
+    db = MetadataDB(tmp_path / "test.db")
+    catalog = PaperCatalog(db)
     catalog.append({
         "doi": "10.1/core",
         "title": "Core Paper",
@@ -30,7 +32,7 @@ def _setup(tmp_path):
         "pmid": "",
     })
 
-    log = IngestionLog(tmp_path / "log.json")
+    log = IngestionLog(db)
     log.record(IngestionRecord(
         doi="10.1/core", paper_id="p1", status="success",
         chunk_count=10, title="Core Paper", filename="core.pdf",
@@ -41,7 +43,7 @@ def _setup(tmp_path):
         error="parse error",
     ))
 
-    pm = ProjectManager(tmp_path / "projects")
+    pm = ProjectManager(tmp_path / "projects", db)
     pm.create("proj1")
 
     # Project-specific paper (NOT in catalog)

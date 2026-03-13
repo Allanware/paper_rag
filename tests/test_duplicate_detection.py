@@ -1,9 +1,12 @@
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.parser import ParsedDocument
 from backend.ingestion.router import _ingest_pdf
+from backend.metadata_db import MetadataDB
 
 
 def _mock_parsed(title="Test Paper", doi="10.1234/test"):
@@ -142,3 +145,65 @@ async def test_scenario2_multi_project_paper_moved_to_core(tmp_path):
         assert result3.get("moved_to_core") is True
         assert "proj-y" in result3["message"]
         assert "proj-x" in result3["message"]
+
+
+@pytest.mark.anyio
+async def test_concurrent_ingest_rejects_second_claimant_before_expensive_work(tmp_path):
+    """A concurrent ingest for the same DOI should be rejected by try_claim().
+
+    This exercises the end-to-end router flow: the first worker claims the DOI
+    and blocks in metadata resolution, while the second worker reaches the
+    claim step and must return a duplicate response without parsing or indexing.
+    """
+
+    class FakeStore:
+        def __init__(self):
+            self.add_calls = 0
+
+        def find_paper_by_doi(self, doi):
+            return None
+
+        def add_chunks(self, texts, metadatas):
+            self.add_calls += 1
+            return [f"{m.paper_id}::chunk{m.chunk_index}" for m in metadatas]
+
+    log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
+    store = FakeStore()
+    pdf = tmp_path / "test.pdf"
+    pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
+
+    first_started = asyncio.Event()
+    allow_first_to_finish = asyncio.Event()
+
+    async def slow_resolve(doi):
+        first_started.set()
+        await allow_first_to_finish.wait()
+        return {
+            "doi": doi,
+            "authors": ["Test A"],
+            "year": 2024,
+            "journal": "J",
+        }
+
+    with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
+         patch("backend.ingestion.router.get_store", return_value=store), \
+         patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve) as mock_resolve:
+        first_task = asyncio.create_task(_ingest_pdf(pdf, doi="10.1234/test"))
+        await first_started.wait()
+
+        second_result = await _ingest_pdf(pdf, doi="10.1234/test")
+        allow_first_to_finish.set()
+        first_result = await first_task
+
+    assert first_result.get("duplicate") is not True
+    assert first_result["chunks"] > 0
+    assert second_result.get("duplicate") is True
+    assert "already being ingested" in second_result["message"]
+    assert mock_resolve.await_count == 1
+    assert store.add_calls == 1
+
+    final_record = log.get_by_doi("10.1234/test")
+    assert final_record is not None
+    assert final_record["status"] == "success"
+    assert final_record["paper_id"] == first_result["paper_id"]

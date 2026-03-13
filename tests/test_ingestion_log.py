@@ -1,11 +1,14 @@
-import json
-
 from backend.ingestion.ingestion_log import IngestionLog
+from backend.metadata_db import MetadataDB
 from backend.models import IngestionRecord
 
 
+def _make_log(tmp_path, name="test.db"):
+    return IngestionLog(MetadataDB(tmp_path / name))
+
+
 def test_record_and_get_by_doi(tmp_path):
-    log = IngestionLog(tmp_path / "log.json")
+    log = _make_log(tmp_path)
     record = IngestionRecord(
         doi="10.1234/test",
         paper_id="p1",
@@ -22,7 +25,7 @@ def test_record_and_get_by_doi(tmp_path):
 
 
 def test_record_without_doi_uses_paper_id(tmp_path):
-    log = IngestionLog(tmp_path / "log.json")
+    log = _make_log(tmp_path)
     record = IngestionRecord(
         doi="",
         paper_id="p1",
@@ -37,8 +40,8 @@ def test_record_without_doi_uses_paper_id(tmp_path):
 
 
 def test_persistence(tmp_path):
-    path = tmp_path / "log.json"
-    log1 = IngestionLog(path)
+    db_path = tmp_path / "persist.db"
+    log1 = IngestionLog(MetadataDB(db_path))
     log1.record(IngestionRecord(
         doi="10.1234/persist",
         paper_id="p1",
@@ -48,14 +51,14 @@ def test_persistence(tmp_path):
         filename="p.pdf",
     ))
 
-    log2 = IngestionLog(path)
+    log2 = IngestionLog(MetadataDB(db_path))
     result = log2.get_by_doi("10.1234/persist")
     assert result is not None
     assert result["title"] == "Persist"
 
 
 def test_delete(tmp_path):
-    log = IngestionLog(tmp_path / "log.json")
+    log = _make_log(tmp_path)
     log.record(IngestionRecord(
         doi="10.1234/del",
         paper_id="p1",
@@ -70,15 +73,8 @@ def test_delete(tmp_path):
     assert log.delete("nonexistent") is False
 
 
-def test_corrupt_file(tmp_path):
-    path = tmp_path / "log.json"
-    path.write_text("not valid json{{{")
-    log = IngestionLog(path)
-    assert log.all_records() == []
-
-
 def test_all_records(tmp_path):
-    log = IngestionLog(tmp_path / "log.json")
+    log = _make_log(tmp_path)
     for i in range(3):
         log.record(IngestionRecord(
             doi=f"10.1234/r{i}",
@@ -92,7 +88,7 @@ def test_all_records(tmp_path):
 
 
 def test_overwrite_existing(tmp_path):
-    log = IngestionLog(tmp_path / "log.json")
+    log = _make_log(tmp_path)
     log.record(IngestionRecord(
         doi="10.1234/dup",
         paper_id="p1",
@@ -114,3 +110,10 @@ def test_overwrite_existing(tmp_path):
     assert result["status"] == "success"
     assert result["paper_id"] == "p2"
     assert len(log.all_records()) == 1
+
+
+def test_try_claim(tmp_path):
+    log = _make_log(tmp_path)
+    assert log.try_claim("10.1234/new") is True
+    # Second claim for same DOI should fail
+    assert log.try_claim("10.1234/new") is False

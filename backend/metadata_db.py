@@ -1,0 +1,355 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+from backend.models import IngestionRecord
+
+
+class MetadataDB:
+    """SQLite-backed metadata store for papers, ingestion records, and project papers.
+
+    Replaces JSON-file stores with WAL-mode SQLite for safe concurrent access
+    across multiple uvicorn workers.  Follows the same pattern as AuthDB.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self._db_path = db_path
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._lock = threading.Lock()
+        self._create_tables()
+
+    def _create_tables(self) -> None:
+        self._conn.executescript("""
+            CREATE TABLE IF NOT EXISTS catalog_papers (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                doi             TEXT NOT NULL,
+                doi_lower       TEXT NOT NULL UNIQUE,
+                title           TEXT NOT NULL DEFAULT '',
+                year            INTEGER DEFAULT 0,
+                journal         TEXT DEFAULT '',
+                authors         TEXT DEFAULT '[]',
+                source          TEXT DEFAULT 'manual',
+                author_position TEXT DEFAULT 'n/a',
+                pmid            TEXT DEFAULT '',
+                created_at      TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS ingestion_records (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                key         TEXT NOT NULL UNIQUE,
+                doi         TEXT NOT NULL DEFAULT '',
+                paper_id    TEXT NOT NULL DEFAULT '',
+                status      TEXT NOT NULL,
+                chunk_count INTEGER DEFAULT 0,
+                title       TEXT DEFAULT '',
+                filename    TEXT DEFAULT '',
+                timestamp   TEXT NOT NULL,
+                warnings    TEXT DEFAULT '[]',
+                error       TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS project_papers (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                project     TEXT NOT NULL,
+                doi         TEXT NOT NULL,
+                doi_lower   TEXT NOT NULL,
+                title       TEXT DEFAULT '',
+                year        INTEGER DEFAULT 0,
+                journal     TEXT DEFAULT '',
+                authors     TEXT DEFAULT '[]',
+                source      TEXT DEFAULT 'manual',
+                UNIQUE(project, doi_lower)
+            );
+        """)
+
+    # ------------------------------------------------------------------ #
+    # Catalog (replaces PaperCatalog JSON)
+    # ------------------------------------------------------------------ #
+
+    def catalog_list_all(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT doi, title, year, journal, authors, source, author_position, pmid, created_at "
+                "FROM catalog_papers ORDER BY id"
+            ).fetchall()
+        return [
+            {
+                "doi": r["doi"],
+                "title": r["title"],
+                "year": r["year"],
+                "journal": r["journal"],
+                "authors": json.loads(r["authors"]),
+                "source": r["source"],
+                "author_position": r["author_position"],
+                "pmid": r["pmid"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def catalog_get_by_doi(self, doi: str) -> dict | None:
+        doi_lower = doi.lower().strip()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT doi, title, year, journal, authors, source, author_position, pmid, created_at "
+                "FROM catalog_papers WHERE doi_lower = ?",
+                (doi_lower,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "doi": row["doi"],
+            "title": row["title"],
+            "year": row["year"],
+            "journal": row["journal"],
+            "authors": json.loads(row["authors"]),
+            "source": row["source"],
+            "author_position": row["author_position"],
+            "pmid": row["pmid"],
+            "created_at": row["created_at"],
+        }
+
+    def catalog_append(self, entry: dict) -> bool:
+        """INSERT OR IGNORE a catalog entry. Returns True if inserted."""
+        doi = entry.get("doi", "")
+        if not doi:
+            return False
+        doi_lower = doi.lower().strip()
+        now = entry.get("created_at", datetime.now(timezone.utc).isoformat())
+        authors = json.dumps(entry.get("authors", []))
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO catalog_papers "
+                "(doi, doi_lower, title, year, journal, authors, source, author_position, pmid, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    doi,
+                    doi_lower,
+                    entry.get("title", ""),
+                    entry.get("year", 0),
+                    entry.get("journal", ""),
+                    authors,
+                    entry.get("source", "manual"),
+                    entry.get("author_position", "n/a"),
+                    entry.get("pmid", ""),
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return cur.rowcount == 1
+
+    def catalog_remove(self, doi: str) -> bool:
+        doi_lower = doi.lower().strip()
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM catalog_papers WHERE doi_lower = ?",
+                (doi_lower,),
+            )
+            self._conn.commit()
+        return cur.rowcount > 0
+
+    def catalog_merge(self, papers: list[dict]) -> int:
+        """Bulk-insert papers, deduplicating by DOI. Returns count of new papers."""
+        added = 0
+        for p in papers:
+            if self.catalog_append(p):
+                added += 1
+        return added
+
+    # ------------------------------------------------------------------ #
+    # Ingestion log (replaces IngestionLog JSON)
+    # ------------------------------------------------------------------ #
+
+    def log_get_by_doi(self, doi: str) -> dict | None:
+        key = doi.lower().strip()
+        if not key:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT key, doi, paper_id, status, chunk_count, title, filename, "
+                "timestamp, warnings, error FROM ingestion_records WHERE key = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "doi": row["doi"],
+            "paper_id": row["paper_id"],
+            "status": row["status"],
+            "chunk_count": row["chunk_count"],
+            "title": row["title"],
+            "filename": row["filename"],
+            "timestamp": row["timestamp"],
+            "warnings": json.loads(row["warnings"]),
+            "error": row["error"],
+        }
+
+    def log_record(self, entry: IngestionRecord) -> None:
+        """Write or overwrite a record. Keyed by DOI if available, else by paper_id."""
+        key = entry.doi.lower().strip() if entry.doi else entry.paper_id
+        warnings = json.dumps(entry.warnings)
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO ingestion_records "
+                "(key, doi, paper_id, status, chunk_count, title, filename, timestamp, warnings, error) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    key,
+                    entry.doi,
+                    entry.paper_id,
+                    entry.status,
+                    entry.chunk_count,
+                    entry.title,
+                    entry.filename,
+                    entry.timestamp,
+                    warnings,
+                    entry.error,
+                ),
+            )
+            self._conn.commit()
+
+    def log_try_claim(self, doi: str) -> bool:
+        """Atomically claim a DOI for ingestion.
+
+        Returns True if claimed (no existing record, or existing failed record).
+        Returns False if already claimed by another worker (in_progress) or
+        already successfully ingested (success).
+
+        This closes the check-then-insert race: two workers that both pass the
+        duplicate check will race on this INSERT — only one wins.
+        """
+        key = doi.lower().strip()
+        if not key:
+            return True  # no DOI to claim, allow ingestion
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO ingestion_records (key, doi, status, timestamp) "
+                "VALUES (?, ?, 'in_progress', ?) "
+                "ON CONFLICT(key) DO UPDATE SET status = 'in_progress', timestamp = excluded.timestamp "
+                "WHERE ingestion_records.status = 'failed'",
+                (key, doi, now),
+            )
+            self._conn.commit()
+        return cur.rowcount == 1
+
+    def log_delete(self, key: str) -> bool:
+        normalized = key.lower().strip()
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM ingestion_records WHERE key = ?",
+                (normalized,),
+            )
+            self._conn.commit()
+        return cur.rowcount > 0
+
+    def log_all_records(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT key, doi, paper_id, status, chunk_count, title, filename, "
+                "timestamp, warnings, error FROM ingestion_records ORDER BY id"
+            ).fetchall()
+        return [
+            {
+                "doi": r["doi"],
+                "paper_id": r["paper_id"],
+                "status": r["status"],
+                "chunk_count": r["chunk_count"],
+                "title": r["title"],
+                "filename": r["filename"],
+                "timestamp": r["timestamp"],
+                "warnings": json.loads(r["warnings"]),
+                "error": r["error"],
+            }
+            for r in rows
+        ]
+
+    # ------------------------------------------------------------------ #
+    # Project papers (replaces ProjectManager papers.json)
+    # ------------------------------------------------------------------ #
+
+    def project_add_paper(self, project: str, paper: dict) -> None:
+        doi = paper.get("doi", "")
+        if not doi:
+            return
+        doi_lower = doi.lower().strip()
+        authors = json.dumps(paper.get("authors", []))
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO project_papers "
+                "(project, doi, doi_lower, title, year, journal, authors, source) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    project,
+                    doi,
+                    doi_lower,
+                    paper.get("title", ""),
+                    paper.get("year", 0),
+                    paper.get("journal", ""),
+                    authors,
+                    paper.get("source", "manual"),
+                ),
+            )
+            self._conn.commit()
+
+    def project_remove_paper(self, project: str, doi: str) -> None:
+        doi_lower = doi.lower().strip()
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM project_papers WHERE project = ? AND doi_lower = ?",
+                (project, doi_lower),
+            )
+            self._conn.commit()
+
+    def project_remove_paper_from_all(self, doi: str) -> None:
+        doi_lower = doi.lower().strip()
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM project_papers WHERE doi_lower = ?",
+                (doi_lower,),
+            )
+            self._conn.commit()
+
+    def project_get_paper_dois(self, project: str) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT doi FROM project_papers WHERE project = ? ORDER BY id",
+                (project,),
+            ).fetchall()
+        return [r["doi"] for r in rows]
+
+    def project_get_papers(self, project: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT doi, title, year, journal, authors, source "
+                "FROM project_papers WHERE project = ? ORDER BY id",
+                (project,),
+            ).fetchall()
+        return [
+            {
+                "doi": r["doi"],
+                "title": r["title"],
+                "year": r["year"],
+                "journal": r["journal"],
+                "authors": json.loads(r["authors"]),
+                "source": r["source"],
+            }
+            for r in rows
+        ]
+
+    def project_delete_all_papers(self, project: str) -> None:
+        """Delete all paper records for a project."""
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM project_papers WHERE project = ?",
+                (project,),
+            )
+            self._conn.commit()

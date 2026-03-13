@@ -50,6 +50,10 @@ class Settings(BaseSettings):
         return self.data_dir / "ingestion_log.json"
 
     @property
+    def metadata_db_path(self) -> Path:
+        return self.data_dir / "metadata.db"
+
+    @property
     def users_db_path(self) -> Path:
         return self.data_dir / "users.db"
 

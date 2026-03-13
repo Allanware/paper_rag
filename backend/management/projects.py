@@ -4,11 +4,18 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from backend.metadata_db import MetadataDB
 
 
 class ProjectManager:
-    def __init__(self, projects_dir: Path):
+    def __init__(self, projects_dir: Path, db: MetadataDB):
         self._dir = projects_dir
+        self._db = db
+
+    # -- Project CRUD (filesystem, config.json) --
 
     def create(self, name: str, description: str = "") -> dict:
         project_dir = self._dir / name
@@ -21,7 +28,6 @@ class ProjectManager:
             "created_date": datetime.now(timezone.utc).isoformat(),
         }
         (project_dir / "config.json").write_text(json.dumps(config, indent=2))
-        (project_dir / "papers.json").write_text("[]")
         return config
 
     def list_all(self) -> list[dict]:
@@ -45,83 +51,27 @@ class ProjectManager:
             return None
 
     def delete(self, name: str) -> bool:
+        self._db.project_delete_all_papers(name)
         project_dir = self._dir / name
         if project_dir.exists():
             shutil.rmtree(project_dir)
             return True
         return False
 
+    # -- Paper methods (SQLite via MetadataDB) --
+
     def add_paper(self, project: str, paper: dict) -> None:
         """Add a paper entry to a project. Deduplicates by DOI."""
-        papers_path = self._dir / project / "papers.json"
-        papers = self._load_papers(papers_path)
-        doi = (paper.get("doi") or "").lower().strip()
-        if doi and doi not in self._extract_dois(papers):
-            papers.append(paper)
-            self._save_papers(papers_path, papers)
+        self._db.project_add_paper(project, paper)
 
     def remove_paper(self, project: str, doi: str) -> None:
-        papers_path = self._dir / project / "papers.json"
-        papers = self._load_papers(papers_path)
-        doi_lower = doi.lower().strip()
-        filtered = [
-            p for p in papers
-            if self._entry_doi(p).lower().strip() != doi_lower
-        ]
-        if len(filtered) != len(papers):
-            self._save_papers(papers_path, filtered)
+        self._db.project_remove_paper(project, doi)
 
     def remove_paper_from_all(self, doi: str) -> None:
-        if not self._dir.exists():
-            return
-        for papers_path in self._dir.glob("*/papers.json"):
-            papers = self._load_papers(papers_path)
-            doi_lower = doi.lower().strip()
-            filtered = [
-                p for p in papers
-                if self._entry_doi(p).lower().strip() != doi_lower
-            ]
-            if len(filtered) != len(papers):
-                self._save_papers(papers_path, filtered)
+        self._db.project_remove_paper_from_all(doi)
 
     def get_paper_dois(self, project: str) -> list[str]:
-        papers_path = self._dir / project / "papers.json"
-        return list(self._extract_dois(self._load_papers(papers_path)))
+        return self._db.project_get_paper_dois(project)
 
     def get_papers(self, project: str) -> list[dict]:
-        """Return full paper entries for a project."""
-        papers_path = self._dir / project / "papers.json"
-        entries = self._load_papers(papers_path)
-        return [
-            p if isinstance(p, dict) else {"doi": p}
-            for p in entries
-        ]
-
-    @staticmethod
-    def _entry_doi(entry) -> str:
-        if isinstance(entry, dict):
-            return entry.get("doi") or ""
-        return str(entry)
-
-    @staticmethod
-    def _extract_dois(papers: list) -> set[str]:
-        result = set()
-        for p in papers:
-            if isinstance(p, dict):
-                doi = (p.get("doi") or "").lower().strip()
-            else:
-                doi = str(p).lower().strip()
-            if doi:
-                result.add(doi)
-        return result
-
-    def _load_papers(self, path: Path) -> list:
-        if not path.exists():
-            return []
-        try:
-            return json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError):
-            return []
-
-    def _save_papers(self, path: Path, papers: list) -> None:
-        path.write_text(json.dumps(papers, indent=2))
+        return self._db.project_get_papers(project)
