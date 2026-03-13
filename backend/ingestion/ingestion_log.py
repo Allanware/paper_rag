@@ -30,6 +30,18 @@ class IngestionLog:
         """
         return self._db.log_try_claim(doi)
 
+    def force_claim(self, doi: str) -> bool:
+        """Atomically claim exclusive force-reingest rights for a DOI.
+
+        Uses a separate lock so the old success record stays visible.
+        Returns False if another force-reingest is already running.
+        """
+        return self._db.log_force_claim(doi)
+
+    def force_release(self, doi: str) -> None:
+        """Release the force-reingest lock for a DOI."""
+        self._db.log_force_release(doi)
+
     def delete(self, key: str) -> bool:
         return self._db.log_delete(key)
 

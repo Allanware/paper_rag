@@ -99,6 +99,11 @@ class MetadataDB:
                 source      TEXT DEFAULT 'manual',
                 UNIQUE(project, doi_lower)
             );
+
+            CREATE TABLE IF NOT EXISTS force_locks (
+                doi_lower   TEXT PRIMARY KEY,
+                claimed_at  TEXT NOT NULL
+            );
         """)
 
     # ------------------------------------------------------------------ #
@@ -271,6 +276,38 @@ class MetadataDB:
             )
             self._conn.commit()
         return cur.rowcount == 1
+
+    def log_force_claim(self, doi: str) -> bool:
+        """Atomically claim exclusive force-reingest rights for a DOI.
+
+        Uses a separate force_locks table so the old success record in
+        ingestion_records stays untouched (paper remains visible in
+        _build_paper_list throughout).  Returns True if this caller
+        won the lock, False if another force-reingest is already running.
+        """
+        key = doi.lower().strip()
+        if not key:
+            return True
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO force_locks (doi_lower, claimed_at) VALUES (?, ?)",
+                (key, now),
+            )
+            self._conn.commit()
+        return cur.rowcount == 1
+
+    def log_force_release(self, doi: str) -> None:
+        """Release the force-reingest lock for a DOI."""
+        key = doi.lower().strip()
+        if not key:
+            return
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM force_locks WHERE doi_lower = ?",
+                (key,),
+            )
+            self._conn.commit()
 
     def log_delete(self, key: str) -> bool:
         normalized = key.lower().strip()

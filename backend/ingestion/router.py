@@ -218,10 +218,18 @@ async def _ingest_pdf(
     # Two workers can both pass the duplicate check above; this atomic claim
     # ensures only one proceeds.  The loser gets a duplicate response before
     # any expensive work (Crossref, parsing, embedding) begins.
-    # Skip for force re-ingest of an existing paper: the old success record
-    # stays in place (not deleted), and force is admin-only so the race
-    # protection is unnecessary.
-    if not force_old_paper_id and not log.try_claim(doi):
+    if force_old_paper_id:
+        # Force re-ingest: use a separate lock table so the old success
+        # record stays untouched and the paper remains visible.
+        if not log.force_claim(doi):
+            return {
+                "paper_id": None,
+                "title": "",
+                "chunks": 0,
+                "duplicate": True,
+                "message": f"Paper with DOI {doi} is already being re-ingested by another worker.",
+            }
+    elif not log.try_claim(doi):
         return {
             "paper_id": None,
             "title": "",
@@ -245,9 +253,9 @@ async def _ingest_pdf(
     if parsed.error:
         warnings.append(f"PDF parsing error: {parsed.error}")
         if not parsed.sections:
-            # Don't overwrite the old success record on force re-ingest
-            # failure — the original paper must stay visible.
-            if not force_old_paper_id:
+            if force_old_paper_id:
+                log.force_release(doi)
+            else:
                 log.record(IngestionRecord(
                     doi=doi, paper_id="", status="failed",
                     chunk_count=0, title=parsed.title, filename=pdf_path.name,
@@ -275,7 +283,9 @@ async def _ingest_pdf(
 
     chunks = chunk_sections(parsed.sections)
     if not chunks:
-        if not force_old_paper_id:
+        if force_old_paper_id:
+            log.force_release(doi)
+        else:
             log.record(IngestionRecord(
                 doi=doi, paper_id=paper_id, status="failed",
                 chunk_count=0, title=paper.title, filename=pdf_path.name,
@@ -304,7 +314,9 @@ async def _ingest_pdf(
         store.add_chunks(texts, metadatas)
     except Exception as e:
         logger.error("Embedding/storage failed for %s: %s", doi, e)
-        if not force_old_paper_id:
+        if force_old_paper_id:
+            log.force_release(doi)
+        else:
             log.record(IngestionRecord(
                 doi=doi, paper_id=paper_id, status="failed",
                 chunk_count=0, title=paper.title, filename=pdf_path.name,
@@ -320,6 +332,7 @@ async def _ingest_pdf(
         store.delete_paper(force_old_paper_id)
         get_catalog().remove(doi)
         get_project_manager().remove_paper_from_all(doi)
+        log.force_release(doi)
         logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
 
     log.record(IngestionRecord(

@@ -23,15 +23,15 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
 
 class TestForceReingestSecurity:
     @pytest.mark.anyio
-    async def test_concurrent_force_reingest_both_succeed_last_writer_wins(self, tmp_path):
-        """Concurrent force re-ingests both succeed (admin-only, last writer wins).
+    async def test_concurrent_force_reingest_serialized_by_force_lock(self, tmp_path):
+        """Concurrent force re-ingests are serialized: only one wins.
 
-        Force re-ingest skips try_claim to preserve the old success record
-        throughout.  If two admins force the same DOI concurrently, both
-        will ingest and the last log.record(success) overwrites the first.
-        Both delete the old paper (second delete is a no-op).  This is
-        acceptable because force is admin-only.
+        The force_claim/force_release lock ensures only one force
+        re-ingest proceeds at a time.  The loser gets a duplicate
+        response without doing any expensive work.
         """
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.metadata_db import MetadataDB
 
         class FakeStore:
             def __init__(self):
@@ -58,25 +58,6 @@ class TestForceReingestSecurity:
                 self.deleted.append(paper_id)
                 return 1
 
-        class FakeLog:
-            def __init__(self):
-                self.records = []
-
-            def get_by_doi(self, doi):
-                return {
-                    "doi": doi,
-                    "paper_id": "old-paper-id",
-                    "status": "success",
-                    "chunk_count": 1,
-                    "title": "Old Paper",
-                }
-
-            def try_claim(self, doi):
-                return True
-
-            def record(self, entry):
-                self.records.append(entry)
-
         class FakeCatalog:
             def remove(self, doi):
                 return True
@@ -85,8 +66,12 @@ class TestForceReingestSecurity:
             def remove_paper_from_all(self, doi):
                 return None
 
+        first_started = asyncio.Event()
+        allow_first_to_finish = asyncio.Event()
+
         async def slow_resolve(doi):
-            await asyncio.sleep(0.05)
+            first_started.set()
+            await allow_first_to_finish.wait()
             return {
                 "doi": doi,
                 "title": "Replacement Paper",
@@ -98,7 +83,14 @@ class TestForceReingestSecurity:
         pdf = tmp_path / "force-race.pdf"
         pdf.write_bytes(b"%PDF-fake")
         store = FakeStore()
-        log = FakeLog()
+        # Use real IngestionLog backed by SQLite for atomic force_claim
+        db = MetadataDB(tmp_path / "test.db")
+        log = IngestionLog(db)
+        # Seed the old success record
+        log.record(IngestionRecord(
+            doi="10.1234/race", paper_id="old-paper-id", status="success",
+            chunk_count=1, title="Old Paper", filename="old.pdf",
+        ))
         parsed = _parsed("10.1234/race", "Replacement Paper")
 
         with patch("backend.ingestion.router.get_store", return_value=store), \
@@ -107,20 +99,25 @@ class TestForceReingestSecurity:
              patch("backend.ingestion.router.get_project_manager", return_value=FakeProjectManager()), \
              patch("backend.ingestion.router.parse_pdf", return_value=parsed), \
              patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve):
-            result1, result2 = await asyncio.gather(
-                _ingest_pdf(pdf, doi="10.1234/race", force=True),
-                _ingest_pdf(pdf, doi="10.1234/race", force=True),
-            )
+            # First call grabs the force lock and blocks in resolve_doi
+            first_task = asyncio.create_task(_ingest_pdf(pdf, doi="10.1234/race", force=True))
+            await first_started.wait()
 
-        # Both succeed — last writer wins (acceptable for admin-only force)
-        successes = [r for r in (result1, result2) if not r.get("duplicate") and not r.get("error")]
-        assert len(successes) == 2, (result1, result2)
-        assert len(store.added) == 2
-        # Both try to delete the old paper
-        assert store.deleted == ["old-paper-id", "old-paper-id"]
-        # Both record success
-        assert len(log.records) == 2
-        assert all(r.status == "success" for r in log.records)
+            # Second call should be blocked by the force lock
+            second_result = await _ingest_pdf(pdf, doi="10.1234/race", force=True)
+
+            # Let first finish
+            allow_first_to_finish.set()
+            first_result = await first_task
+
+        successes = [r for r in (first_result, second_result) if not r.get("duplicate") and not r.get("error")]
+        duplicates = [r for r in (first_result, second_result) if r.get("duplicate")]
+
+        assert len(successes) == 1, (first_result, second_result)
+        assert len(duplicates) == 1, (first_result, second_result)
+        assert "already being re-ingested" in duplicates[0]["message"]
+        assert len(store.added) == 1
+        assert store.deleted == ["old-paper-id"]
 
     @pytest.mark.anyio
     async def test_non_admin_cannot_force_replace_existing_doi(self, tmp_path):
