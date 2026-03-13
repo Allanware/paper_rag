@@ -314,6 +314,144 @@ class TestDoiIngestScopeGuard:
 # 5. EMPTY JWT_SECRET STARTUP GUARD
 # ===========================================================================
 
+# ===========================================================================
+# 6. DELETE PAPER SCOPE-AWARE
+# ===========================================================================
+
+class TestDeletePaperScopeAware:
+    @pytest.mark.anyio
+    async def test_delete_shared_paper_without_project_returns_409(self, client):
+        """Paper in 2 projects, DELETE without ?project= → 409."""
+        from unittest.mock import patch, MagicMock
+
+        admin = await _admin_token(client)
+
+        fake_paper = {
+            "paper_id": "shared-paper-1",
+            "paper_doi": "10.1234/shared",
+            "projects": ["proj-a", "proj-b"],
+        }
+
+        mock_store = MagicMock()
+        mock_store.list_papers.return_value = [fake_paper]
+        mock_store.find_paper_by_doi.return_value = fake_paper
+
+        with patch("backend.management.router.get_store", return_value=mock_store):
+            resp = await client.delete("/papers/shared-paper-1", headers=_auth(admin))
+
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        assert "proj-a" in detail
+        assert "proj-b" in detail
+
+    @pytest.mark.anyio
+    async def test_delete_shared_paper_with_project_removes_from_one(self, client):
+        """Paper in 2 projects, DELETE with ?project=X → removes from X only."""
+        from unittest.mock import patch, MagicMock
+
+        admin = await _admin_token(client)
+
+        fake_paper = {
+            "paper_id": "shared-paper-2",
+            "paper_doi": "10.1234/shared2",
+            "projects": ["proj-a", "proj-b"],
+        }
+
+        mock_store = MagicMock()
+        mock_store.list_papers.return_value = [fake_paper]
+        mock_store.find_paper_by_doi.return_value = fake_paper
+        mock_store.remove_project_from_paper.return_value = 1
+
+        mock_pm = MagicMock()
+
+        with patch("backend.management.router.get_store", return_value=mock_store), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+            resp = await client.delete(
+                "/papers/shared-paper-2?project=proj-a",
+                headers=_auth(admin),
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["removed_from"] == "proj-a"
+        mock_store.remove_project_from_paper.assert_called_once_with("shared-paper-2", "proj-a")
+        mock_pm.remove_paper.assert_called_once_with("proj-a", "10.1234/shared2")
+        # Full delete should NOT have been called
+        mock_store.delete_paper.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_delete_single_project_paper_no_param_needed(self, client):
+        """Paper in 1 project, DELETE without param → full delete."""
+        from unittest.mock import patch, MagicMock
+
+        admin = await _admin_token(client)
+
+        fake_paper = {
+            "paper_id": "single-paper-1",
+            "paper_doi": "10.1234/single",
+            "projects": ["proj-only"],
+        }
+
+        mock_store = MagicMock()
+        mock_store.list_papers.return_value = [fake_paper]
+        mock_store.find_paper_by_doi.return_value = fake_paper
+        mock_store.delete_paper.return_value = 5
+
+        mock_log = MagicMock()
+        mock_catalog = MagicMock()
+        mock_pm = MagicMock()
+
+        with patch("backend.management.router.get_store", return_value=mock_store), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
+             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+            resp = await client.delete("/papers/single-paper-1", headers=_auth(admin))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["deleted_chunks"] == 5
+        mock_store.delete_paper.assert_called_once_with("single-paper-1")
+
+    @pytest.mark.anyio
+    async def test_delete_core_paper_admin_full_delete(self, client):
+        """Admin deletes core-only paper → full delete."""
+        from unittest.mock import patch, MagicMock
+        from backend.models import CORE_MARKER
+
+        admin = await _admin_token(client)
+
+        fake_paper = {
+            "paper_id": "core-paper-1",
+            "paper_doi": "10.1234/core",
+            "projects": [CORE_MARKER],
+        }
+
+        mock_store = MagicMock()
+        mock_store.list_papers.return_value = [fake_paper]
+        mock_store.find_paper_by_doi.return_value = fake_paper
+        mock_store.delete_paper.return_value = 3
+
+        mock_log = MagicMock()
+        mock_catalog = MagicMock()
+        mock_pm = MagicMock()
+
+        with patch("backend.management.router.get_store", return_value=mock_store), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
+             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+            resp = await client.delete("/papers/core-paper-1", headers=_auth(admin))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["deleted_chunks"] == 3
+        mock_store.delete_paper.assert_called_once_with("core-paper-1")
+        mock_catalog.remove.assert_called_once_with("10.1234/core")
+
+
+# ===========================================================================
+# 7. EMPTY JWT_SECRET STARTUP GUARD
+# ===========================================================================
+
 class TestJwtSecretGuard:
     def test_empty_jwt_secret_raises(self, tmp_path, monkeypatch):
         """Settings with empty JWT_SECRET must raise RuntimeError at startup."""

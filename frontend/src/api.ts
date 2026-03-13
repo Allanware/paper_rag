@@ -75,8 +75,8 @@ export const listPapers = (opts?: { project?: string; scope?: string }) => {
   return api.get<PaperInfo[]>("/papers", { params }).then((r) => r.data);
 };
 
-export const deletePaper = (paperId: string) =>
-  api.delete(`/papers/${paperId}`).then((r) => r.data);
+export const deletePaper = (paperId: string, project?: string) =>
+  api.delete(`/papers/${paperId}`, { params: project ? { project } : undefined }).then((r) => r.data);
 
 export const listProjects = () =>
   api.get<Project[]>("/projects").then((r) => r.data);

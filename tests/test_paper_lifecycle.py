@@ -148,8 +148,8 @@ class TestDeletePaperShared:
         found = store.find_paper_by_doi("10.1234/shared")
         assert found is not None
 
-        # Owner A deletes — should only remove from proj-a
-        resp = await client.delete(f"/papers/{found['paper_id']}", headers=_auth(owner_a))
+        # Owner A deletes — should only remove from proj-a (must specify project for shared papers)
+        resp = await client.delete(f"/papers/{found['paper_id']}?project=dsh-proj-a", headers=_auth(owner_a))
         assert resp.status_code == 200
         assert resp.json().get("removed_from") == "dsh-proj-a"
 

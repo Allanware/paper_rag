@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 import backend.config
@@ -228,7 +228,11 @@ async def list_papers(
 
 
 @router.delete("/papers/{paper_id}")
-async def delete_paper(paper_id: str, user: dict = Depends(get_current_user)):
+async def delete_paper(
+    paper_id: str,
+    project: str | None = Query(None),
+    user: dict = Depends(get_current_user),
+):
     store = get_store()
     log = get_ingestion_log()
     pm = get_project_manager()
@@ -248,62 +252,48 @@ async def delete_paper(paper_id: str, user: dict = Depends(get_current_user)):
     existing = store.find_paper_by_doi(paper_doi) if paper_doi else None
     paper_projects = existing.get("projects", []) if existing else []
     is_core = CORE_MARKER in paper_projects
-    other_projects = [pp for pp in paper_projects if pp != CORE_MARKER]
+    non_core_projects = [pp for pp in paper_projects if pp != CORE_MARKER]
+    locations = (["Core Library"] if is_core else []) + non_core_projects
+    is_shared = len(locations) > 1
 
-    # Authorization: admin can delete anything, otherwise check scope
+    # Shared paper without explicit project scope → 409
+    if is_shared and not project:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Paper exists in multiple locations: {locations}. Specify ?project= to remove from one.",
+        )
+
+    # Scoped removal: remove paper from a specific project only
+    if project:
+        # Authorization: admin or member of the target project
+        if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+            raise HTTPException(status_code=403, detail="Not a member of this project")
+        # Verify the paper is actually in this project
+        if project not in non_core_projects:
+            raise HTTPException(status_code=404, detail=f"Paper not found in project '{project}'")
+        store.remove_project_from_paper(paper_id, project)
+        pm.remove_paper(project, paper_doi)
+        return {"paper_id": paper_id, "removed_from": project}
+
+    # Single-location paper: full delete
+    # Authorization: admin for core, member for project
     if not user.get("is_admin"):
         if is_core:
             raise HTTPException(status_code=403, detail="Only admin can delete core papers")
-        # Project paper — check membership in at least one project that has it
-        authorized = False
-        for proj_name in other_projects:
-            if db.is_project_member(proj_name, user["sub"]):
-                authorized = True
-                break
+        authorized = any(db.is_project_member(proj_name, user["sub"]) for proj_name in non_core_projects)
         if not authorized:
             raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
 
-    if is_core or len(other_projects) > 1:
-        # Paper is in core or shared across multiple projects.
-        # Non-admin: remove from the user's project only.
-        # Admin deleting a core paper: full delete.
-        if is_core and user.get("is_admin"):
-            # Admin explicitly deleting a core paper — full delete
-            count = store.delete_paper(paper_id)
-            if paper_doi:
-                log.delete(paper_doi)
-                get_catalog().remove(paper_doi)
-                pm.remove_paper_from_all(paper_doi)
-                doi_filename = paper_doi.replace("/", "_") + ".pdf"
-                pdf_path = backend.config.settings.raw_dir / doi_filename
-                if pdf_path.exists():
-                    pdf_path.unlink()
-            return {"paper_id": paper_id, "deleted_chunks": count}
-        else:
-            # Shared paper — find which project this user is removing it from
-            user_project = None
-            for proj in pm.list_all():
-                proj_dois = pm.get_paper_dois(proj["name"])
-                if paper_doi and paper_doi.lower().strip() in [d.lower().strip() for d in proj_dois]:
-                    if db.is_project_member(proj["name"], user["sub"]):
-                        user_project = proj["name"]
-                        break
-            if user_project:
-                store.remove_project_from_paper(paper_id, user_project)
-                pm.remove_paper(user_project, paper_doi)
-            return {"paper_id": paper_id, "removed_from": user_project}
-    else:
-        # Paper only in one project — full delete
-        count = store.delete_paper(paper_id)
-        if paper_doi:
-            log.delete(paper_doi)
-            get_catalog().remove(paper_doi)
-            pm.remove_paper_from_all(paper_doi)
-            doi_filename = paper_doi.replace("/", "_") + ".pdf"
-            pdf_path = backend.config.settings.raw_dir / doi_filename
-            if pdf_path.exists():
-                pdf_path.unlink()
-        return {"paper_id": paper_id, "deleted_chunks": count}
+    count = store.delete_paper(paper_id)
+    if paper_doi:
+        log.delete(paper_doi)
+        get_catalog().remove(paper_doi)
+        pm.remove_paper_from_all(paper_doi)
+        doi_filename = paper_doi.replace("/", "_") + ".pdf"
+        pdf_path = backend.config.settings.raw_dir / doi_filename
+        if pdf_path.exists():
+            pdf_path.unlink()
+    return {"paper_id": paper_id, "deleted_chunks": count}
 
 
 # -- Member management --

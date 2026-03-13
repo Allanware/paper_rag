@@ -46,13 +46,15 @@ function PaperTable({
   toggleSort,
   onDelete,
   showDelete = true,
+  sectionName,
 }: {
   papers: PaperInfo[];
   sortKey: SortKey;
   sortDir: SortDir;
   toggleSort: (key: SortKey) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string, sectionName?: string) => void;
   showDelete?: boolean;
+  sectionName?: string;
 }) {
   const arrow = (key: SortKey) =>
     sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -85,7 +87,7 @@ function PaperTable({
             <td className="col-year">{p.paper_year}</td>
             {showDelete && (
               <td>
-                <button className="btn-danger" onClick={() => onDelete(p.paper_id)}>Delete</button>
+                <button className="btn-danger" onClick={() => onDelete(p.paper_id, sectionName)}>Delete</button>
               </td>
             )}
           </tr>
@@ -121,10 +123,13 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
     }
   };
 
-  const handleDelete = async (paperId: string) => {
+  const handleDelete = async (paperId: string, sectionName?: string) => {
     if (!confirm("Delete this paper and all its chunks?")) return;
+    // core view → no project param (admin full delete)
+    // project view → pass the project name for scoped removal
+    const project = sectionName && sectionName !== "Core Library" ? sectionName : undefined;
     try {
-      await deletePaper(paperId);
+      await deletePaper(paperId, project);
       load();
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || "Failed to delete paper");
@@ -191,6 +196,7 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
         toggleSort={toggleSort}
         onDelete={handleDelete}
         showDelete={canDelete(sections[0].name)}
+        sectionName={sections[0].name}
       />
     );
   }
@@ -226,6 +232,7 @@ export default function PaperList({ scope, isAdmin = false }: { scope: string; i
               toggleSort={toggleSort}
               onDelete={handleDelete}
               showDelete={canDelete(section.name)}
+              sectionName={section.name}
             />
           )}
         </div>
