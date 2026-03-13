@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.models import IngestionRecord
+
+logger = logging.getLogger(__name__)
+
+_INIT_MAX_RETRIES = 5
+_INIT_BASE_DELAY = 0.1  # seconds; doubles each retry
 
 
 class MetadataDB:
@@ -19,12 +26,36 @@ class MetadataDB:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=30)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
         self._lock = threading.Lock()
-        self._create_tables()
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        """Set PRAGMAs and create tables, retrying on 'database is locked'.
+
+        On a brand-new DB file, PRAGMA journal_mode=WAL requires an exclusive
+        lock.  When multiple worker processes start simultaneously and all
+        first-touch the same new file, the loser gets OperationalError.
+        A short retry loop with exponential back-off handles this gracefully.
+        """
+        delay = _INIT_BASE_DELAY
+        for attempt in range(_INIT_MAX_RETRIES):
+            try:
+                self._conn.execute("PRAGMA busy_timeout=5000")
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA foreign_keys=ON")
+                self._create_tables()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == _INIT_MAX_RETRIES - 1:
+                    raise
+                logger.debug(
+                    "MetadataDB init attempt %d/%d failed (%s), retrying in %.1fs",
+                    attempt + 1, _INIT_MAX_RETRIES, exc, delay,
+                )
+                time.sleep(delay)
+                delay *= 2
 
     def _create_tables(self) -> None:
         self._conn.executescript("""

@@ -23,8 +23,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Initialize metadata DB eagerly so the file, WAL mode, and tables are
+    # ready before any concurrent request arrives.  Without this, multiple
+    # workers first-touching the same new DB file would race on the
+    # exclusive lock needed by PRAGMA journal_mode=WAL.
+    from backend.ingestion.dependencies import get_auth_db, get_metadata_db
+    get_metadata_db()
+
     # Seed admin user on startup
-    from backend.ingestion.dependencies import get_auth_db
     if backend.config.settings.admin_password:
         db = get_auth_db()
         db.seed_admin(backend.config.settings.admin_username, backend.config.settings.admin_password)

@@ -19,9 +19,10 @@ class ProjectManager:
 
     def create(self, name: str, description: str = "") -> dict:
         project_dir = self._dir / name
-        if project_dir.exists():
+        try:
+            project_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
             raise ValueError(f"Project '{name}' already exists")
-        project_dir.mkdir(parents=True, exist_ok=True)
         config = {
             "name": name,
             "description": description,

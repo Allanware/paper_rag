@@ -287,7 +287,7 @@ async def _ingest_pdf(
 
     try:
         store.add_chunks(texts, metadatas)
-    except (RuntimeError, MemoryError) as e:
+    except Exception as e:
         logger.error("Embedding/storage failed for %s: %s", doi, e)
         log.record(IngestionRecord(
             doi=doi, paper_id=paper_id, status="failed",
@@ -338,7 +338,10 @@ async def upload_pdf(
     if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
         raise HTTPException(status_code=403, detail="Not a member of this project")
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
-    dest = backend.config.settings.raw_dir / file.filename
+    # Use a UUID temp name so concurrent uploads with the same filename
+    # don't overwrite each other's bytes.
+    upload_id = str(uuid.uuid4())
+    dest = backend.config.settings.raw_dir / f"_upload_{upload_id}.pdf"
     content = await file.read()
     if len(content) > 100 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File too large. Maximum PDF size is 100 MB.")
