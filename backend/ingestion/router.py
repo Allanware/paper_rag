@@ -205,6 +205,10 @@ async def _ingest_pdf(
             logger.info("Force re-ingest: deleting existing paper %s (DOI: %s)", existing["paper_id"], doi)
             store.delete_paper(existing["paper_id"])
             log.delete(doi)
+            # Clean up stale scope metadata so _build_paper_list() doesn't
+            # show the paper in its old location after re-ingestion.
+            get_catalog().remove(doi)
+            get_project_manager().remove_paper_from_all(doi)
 
     # --- Step 3b: Claim DOI to prevent concurrent ingestion ---
     # Two workers can both pass the duplicate check above; this atomic claim
@@ -331,6 +335,8 @@ async def upload_pdf(
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
     db = get_auth_db()
+    if force and not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only admin can force re-ingest")
     if core and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
     if not core and not project and not user.get("is_admin"):
@@ -379,6 +385,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     core = body.get("core", False)
     force = body.get("force", False)
     db = get_auth_db()
+    if force and not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Only admin can force re-ingest")
     if core and not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Only admin can add to core library")
     if not core and not project and not user.get("is_admin"):

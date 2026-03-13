@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+import logging
 import secrets
 import sqlite3
 import string
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import bcrypt as _bcrypt
+
+logger = logging.getLogger(__name__)
+
+_INIT_MAX_RETRIES = 5
+_INIT_BASE_DELAY = 0.1  # seconds; doubles each retry
 
 
 def _hash_password(password: str) -> str:
@@ -24,12 +31,30 @@ class AuthDB:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=30)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
         self._lock = threading.Lock()
-        self._create_tables()
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        """Set PRAGMAs and create tables, retrying on 'database is locked'."""
+        delay = _INIT_BASE_DELAY
+        for attempt in range(_INIT_MAX_RETRIES):
+            try:
+                self._conn.execute("PRAGMA busy_timeout=5000")
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA foreign_keys=ON")
+                self._create_tables()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) or attempt == _INIT_MAX_RETRIES - 1:
+                    raise
+                logger.debug(
+                    "AuthDB init attempt %d/%d failed (%s), retrying in %.1fs",
+                    attempt + 1, _INIT_MAX_RETRIES, exc, delay,
+                )
+                time.sleep(delay)
+                delay *= 2
 
     def _create_tables(self) -> None:
         self._conn.executescript("""
@@ -106,17 +131,11 @@ class AuthDB:
         hashed = _hash_password(password)
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
-            existing = self._conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-            if existing:
-                self._conn.execute(
-                    "UPDATE users SET password_hash = ?, is_admin = 1 WHERE username = ?",
-                    (hashed, username),
-                )
-            else:
-                self._conn.execute(
-                    "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, 1, ?)",
-                    (username, hashed, now),
-                )
+            self._conn.execute(
+                "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?, ?, 1, ?) "
+                "ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash, is_admin = 1",
+                (username, hashed, now),
+            )
             self._conn.commit()
 
     # -- Project membership --
