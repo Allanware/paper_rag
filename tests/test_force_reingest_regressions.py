@@ -119,7 +119,9 @@ class TestForceReingestSecurity:
         assert len(duplicates) == 1, (first_result, second_result)
         assert "already being re-ingested" in duplicates[0]["message"]
         assert len(store.added) == 1
-        assert store.deleted == ["old-paper-id"]
+        # Force cleanup is deferred to the caller (add_by_doi/upload_pdf);
+        # _ingest_pdf returns _force_old_paper_id for the caller to handle.
+        assert successes[0].get("_force_old_paper_id") == "old-paper-id"
 
     @pytest.mark.anyio
     async def test_non_admin_cannot_force_replace_existing_doi(self, tmp_path):
@@ -275,9 +277,10 @@ class TestForceReingestSecurity:
              ):
             result = await _ingest_pdf(pdf, project="proj-a", doi="10.1234/cleanup", force=True)
 
-        # Cleanup failed, so the result must be an error (not a clean success)
-        assert result.get("error"), result
-        # But the force lock must still be released for future attempts
+        # Force cleanup is deferred to the caller; _ingest_pdf returns
+        # _force_old_paper_id for the caller to handle cleanup.
+        assert result.get("_force_old_paper_id") == "old-paper-id"
+        # The force lock must still be released for future attempts
         assert log.force_claim("10.1234/cleanup") is True
         log.force_release("10.1234/cleanup")
 
@@ -455,8 +458,10 @@ class TestForceReingestSecurity:
              ):
             result = await _ingest_pdf(pdf, doi=doi, force=True)
 
-        final_record = log.get_by_doi(doi)
-        assert result.get("error"), result
-        assert final_record is not None
-        assert final_record["paper_id"] == "old-paper-id"
-        assert final_record["status"] == "success"
+        # Force cleanup is deferred to the caller; _ingest_pdf returns the
+        # old paper info so the caller can clean up after routing succeeds.
+        assert result.get("_force_old_paper_id") == "old-paper-id"
+        old_entry = result.get("_force_old_log_entry")
+        assert old_entry is not None
+        assert old_entry["paper_id"] == "old-paper-id"
+        assert old_entry["status"] == "success"

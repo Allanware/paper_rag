@@ -51,12 +51,14 @@ def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
     - ``moved_to_core=True``: paper moved from project(s) to core (metadata already updated).
     """
     if result.get("moved_to_core"):
-        # Scenario 2: metadata already updated in store; update JSON files
+        # Scenario 2: metadata already updated in store; update JSON files.
+        # Add to catalog first — if that fails, the paper stays in its
+        # original project(s) instead of vanishing from both.
         entry = _build_project_paper(result)
         if entry:
+            get_catalog().append(entry)
             pm = get_project_manager()
             pm.remove_paper_from_all(result.get("doi", ""))
-            get_catalog().append(entry)
         return
 
     if result.get("shared"):
@@ -75,13 +77,35 @@ def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
         get_project_manager().add_paper(project, entry)
 
 
+def _cleanup_force_old_paper(result: dict) -> None:
+    """After routing succeeds, delete the old paper that was force-replaced."""
+    old_id = result.pop("_force_old_paper_id", None)
+    old_log = result.pop("_force_old_log_entry", None)
+    if not old_id:
+        return
+    doi = result.get("doi", "")
+    store = get_store()
+    try:
+        store.delete_paper(old_id)
+        get_catalog().remove(doi)
+        get_project_manager().remove_paper_from_all(doi)
+        logger.info("Force re-ingest: removed old paper %s (DOI: %s)", old_id, doi)
+    except Exception as e:
+        logger.error("Force re-ingest cleanup failed for %s: %s", doi, e)
+        result.setdefault("warnings", []).append(
+            f"Replacement ingested but old paper cleanup failed: {e}"
+        )
+
+
 def _rollback_ingest(result: dict, doi: str | None, route_error: Exception) -> None:
     """Roll back a successful ingest when metadata routing fails.
 
-    Deletes the newly stored chunks and removes the success log record so the
-    paper can be retried cleanly.
+    Deletes the newly stored chunks.  For force re-ingest, restores the
+    old paper's log record; otherwise deletes the log entry.
     """
     paper_id = result.get("paper_id")
+    old_log = result.pop("_force_old_log_entry", None)
+    result.pop("_force_old_paper_id", None)
     store = get_store()
     log = get_ingestion_log()
     if paper_id:
@@ -89,7 +113,20 @@ def _rollback_ingest(result: dict, doi: str | None, route_error: Exception) -> N
             store.delete_paper(paper_id)
         except Exception as rb_err:
             logger.error("Rollback delete_paper(%s) also failed: %s", paper_id, rb_err)
-    if doi:
+    if doi and old_log:
+        # Force re-ingest: restore the old paper's success record
+        try:
+            log.record(IngestionRecord(
+                doi=doi,
+                paper_id=old_log["paper_id"],
+                status=old_log["status"],
+                chunk_count=old_log.get("chunk_count", 0),
+                title=old_log.get("title", ""),
+                filename=old_log.get("filename", ""),
+            ))
+        except Exception as rb_err:
+            logger.error("Rollback log restore for %s failed: %s", doi, rb_err)
+    elif doi:
         try:
             log.delete(doi)
         except Exception as rb_err:
@@ -140,10 +177,11 @@ async def _ingest_pdf(
         parsed = None  # defer expensive parsing until after duplicate check
 
     # --- Step 3: Duplicate check (before expensive parsing/Crossref) ---
-    # If force re-ingest, we remember the old paper_id but defer deletion
-    # until after the replacement is successfully stored.  If ingestion
+    # If force re-ingest, we remember the old paper_id and log entry but
+    # defer deletion until after routing succeeds.  If ingestion or routing
     # fails, the old paper stays intact.
     force_old_paper_id: str | None = None
+    force_old_log_entry: dict | None = None
 
     if not force:
         log_entry = log.get_by_doi(doi)
@@ -242,6 +280,7 @@ async def _ingest_pdf(
         existing = store.find_paper_by_doi(doi)
         if existing:
             force_old_paper_id = existing["paper_id"]
+            force_old_log_entry = log.get_by_doi(doi)
             logger.info("Force re-ingest: will replace paper %s (DOI: %s) after successful re-ingestion", force_old_paper_id, doi)
             # Don't touch the log — the old success record stays visible
             # so the paper remains in _build_paper_list() throughout.
@@ -380,42 +419,11 @@ async def _ingest_pdf(
 
     paper.chunk_count = len(chunks)
 
-    # --- Step 7: If force re-ingest, clean up the old paper now that
-    # the replacement is safely stored. ---
+    # --- Step 7: Release force lock.  Old paper cleanup is deferred to the
+    # caller so it can happen after metadata routing succeeds — if routing
+    # fails, the old paper stays intact instead of being lost. ---
     if force_old_paper_id:
-        try:
-            store.delete_paper(force_old_paper_id)
-            get_catalog().remove(doi)
-            get_project_manager().remove_paper_from_all(doi)
-            logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
-        except Exception as e:
-            # Cleanup failed — old and new chunks both exist.  Roll back the
-            # new chunks so the store stays consistent with the old log record.
-            logger.error("Force re-ingest cleanup failed for %s: %s — rolling back new paper %s", doi, e, paper_id)
-            try:
-                store.delete_paper(paper_id)
-            except Exception as rb_err:
-                logger.error("Rollback of new paper %s also failed: %s", paper_id, rb_err)
-                return {
-                    "paper_id": None,
-                    "title": paper.title,
-                    "chunks": 0,
-                    "error": (
-                        f"Force re-ingest failed: could not remove old paper ({e}) "
-                        f"and rollback of new paper also failed ({rb_err}). "
-                        f"The store may be in an inconsistent state."
-                    ),
-                    "warnings": warnings,
-                }
-            return {
-                "paper_id": None,
-                "title": paper.title,
-                "chunks": 0,
-                "error": f"Force re-ingest failed: could not remove old paper ({e}). No changes were made.",
-                "warnings": warnings,
-            }
-        finally:
-            log.force_release(doi)
+        log.force_release(doi)
 
     log.record(IngestionRecord(
         doi=doi,
@@ -427,7 +435,7 @@ async def _ingest_pdf(
         warnings=warnings,
     ))
 
-    return {
+    result = {
         "paper_id": paper_id,
         "title": paper.title,
         "authors": paper.authors,
@@ -437,6 +445,10 @@ async def _ingest_pdf(
         "chunks": len(chunks),
         "warnings": warnings,
     }
+    if force_old_paper_id:
+        result["_force_old_paper_id"] = force_old_paper_id
+        result["_force_old_log_entry"] = force_old_log_entry
+    return result
 
 
 @router.post("")
@@ -461,10 +473,10 @@ async def upload_pdf(
     # Admin with neither flag defaults to core (chunks get CORE_MARKER)
     if not core and not project and user.get("is_admin"):
         core = True
-    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
-        raise HTTPException(status_code=403, detail="Not a member of this project")
     if project and get_project_manager().get(project) is None:
         raise HTTPException(status_code=404, detail=f"Project '{project}' does not exist")
+    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+        raise HTTPException(status_code=403, detail="Not a member of this project")
     backend.config.settings.raw_dir.mkdir(parents=True, exist_ok=True)
     # Use a UUID temp name so concurrent uploads with the same filename
     # don't overwrite each other's bytes.
@@ -491,30 +503,38 @@ async def upload_pdf(
         if dest.exists():
             dest.unlink()
     elif result.get("shared") or result.get("moved_to_core"):
-        # Metadata-only update — route to JSON files, then clean up uploaded file
+        # Metadata-only update — no new chunks were created, so never roll back
         try:
             _route_paper(result, project=project, core=core)
         except Exception as e:
-            logger.error("Metadata routing failed for upload: %s — rolling back", e)
-            _rollback_ingest(result, result.get("doi"), e)
+            logger.error("Metadata routing failed for upload: %s", e)
+            result["error"] = f"Metadata routing failed: {e}"
+            result.setdefault("warnings", []).append(f"Metadata routing failed: {e}")
         if dest.exists():
             dest.unlink()
     else:
         try:
             _route_paper(result, project=project, core=core)
+            _cleanup_force_old_paper(result)
         except Exception as e:
             logger.error("Metadata routing failed for upload: %s — rolling back", e)
             _rollback_ingest(result, result.get("doi"), e)
-        # Rename PDF to DOI-based filename for consistency
-        doi = result.get("doi")
-        if doi and dest.exists():
-            doi_filename = doi.replace("/", "_") + ".pdf"
-            doi_dest = dest.parent / doi_filename
-            if doi_dest.exists() and doi_dest != dest:
-                doi_dest.unlink()
-            if not doi_dest.exists():
-                dest.rename(doi_dest)
+            # Clean up the uploaded file on rollback
+            if dest.exists():
+                dest.unlink()
+        else:
+            # Rename PDF to DOI-based filename for consistency
+            doi = result.get("doi")
+            if doi and dest.exists():
+                doi_filename = doi.replace("/", "_") + ".pdf"
+                doi_dest = dest.parent / doi_filename
+                if doi_dest.exists() and doi_dest != dest:
+                    doi_dest.unlink()
+                if not doi_dest.exists():
+                    dest.rename(doi_dest)
 
+    result.pop("_force_old_paper_id", None)
+    result.pop("_force_old_log_entry", None)
     return result
 
 
@@ -535,20 +555,32 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Specify a project or use core=true (admin only)")
     if not core and not project and user.get("is_admin"):
         core = True
-    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
-        raise HTTPException(status_code=403, detail="Not a member of this project")
     if project and get_project_manager().get(project) is None:
         raise HTTPException(status_code=404, detail=f"Project '{project}' does not exist")
+    if project and not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
+        raise HTTPException(status_code=403, detail="Not a member of this project")
     doi = extract_doi(doi_input)
     if not doi:
         raise HTTPException(status_code=400, detail="Invalid DOI")
 
     result = await _ingest_pdf(None, project=project, doi=doi, force=force)
-    try:
-        _route_paper(result, project=project, core=core)
-    except Exception as e:
-        logger.error("Metadata routing failed for DOI %s: %s — rolling back", doi, e)
-        _rollback_ingest(result, doi, e)
+    if result.get("shared") or result.get("moved_to_core"):
+        # Metadata-only update — no new chunks were created, so never roll back
+        try:
+            _route_paper(result, project=project, core=core)
+        except Exception as e:
+            logger.error("Metadata routing failed for DOI %s: %s", doi, e)
+            result["error"] = f"Metadata routing failed: {e}"
+            result.setdefault("warnings", []).append(f"Metadata routing failed: {e}")
+    elif not result.get("duplicate") and not result.get("error"):
+        try:
+            _route_paper(result, project=project, core=core)
+            _cleanup_force_old_paper(result)
+        except Exception as e:
+            logger.error("Metadata routing failed for DOI %s: %s — rolling back", doi, e)
+            _rollback_ingest(result, doi, e)
+    result.pop("_force_old_paper_id", None)
+    result.pop("_force_old_log_entry", None)
     return result
 
 

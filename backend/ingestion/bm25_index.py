@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import re
@@ -15,9 +16,10 @@ def _tokenize(text: str) -> list[str]:
 class BM25Index:
     """In-memory BM25 index with JSON persistence and incremental updates.
 
-    Multi-worker safe: reloads from disk before every mutating operation
-    so changes from other workers are merged, and writes use atomic
-    rename to prevent torn reads.
+    Multi-worker safe: ``_save()`` holds an exclusive file lock and
+    re-reads from disk before writing so concurrent writers merge
+    rather than overwrite each other.  Writes use atomic rename to
+    prevent torn reads.
     """
 
     def __init__(self, persist_path: Path | None = None):
@@ -39,8 +41,6 @@ class BM25Index:
 
     def add(self, ids: list[str], texts: list[str]):
         """Add documents to the index. Handles upserts (existing IDs replaced)."""
-        self._reload_if_changed()
-
         existing = set(ids) & set(self._ids)
         if existing:
             self._remove_ids(existing)
@@ -55,8 +55,6 @@ class BM25Index:
 
     def delete_by_prefix(self, prefix: str):
         """Delete all documents whose ID starts with prefix."""
-        self._reload_if_changed()
-
         to_remove = {id_ for id_ in self._ids if id_.startswith(prefix)}
         if to_remove:
             self._remove_ids(to_remove)
@@ -92,23 +90,57 @@ class BM25Index:
         if not self._persist_path:
             return
         self._persist_path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"ids": self._ids, "docs": self._docs}
-        # Atomic write: write to temp file then rename so readers never
-        # see a partially-written file.
-        fd, tmp = tempfile.mkstemp(
-            dir=self._persist_path.parent, suffix=".tmp",
-        )
+
+        lock_path = self._persist_path.with_suffix(".lock")
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
         try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(data, f)
-            os.replace(tmp, self._persist_path)
-        except BaseException:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+
+            # Re-read from disk under the lock so we merge with any
+            # concurrent writes that happened since our last read.
+            if self._persist_path.exists():
+                try:
+                    disk_data = json.loads(self._persist_path.read_text())
+                    disk_ids = disk_data.get("ids", [])
+                    disk_docs = disk_data.get("docs", [])
+                except (json.JSONDecodeError, OSError):
+                    disk_ids, disk_docs = [], []
+
+                # Merge: start with disk state, then overlay our in-memory state.
+                # Our in-memory IDs take precedence (they are the latest mutations).
+                merged_ids: list[str] = []
+                merged_docs: list[str] = []
+                our_id_set = set(self._ids)
+                for did, ddoc in zip(disk_ids, disk_docs):
+                    if did not in our_id_set:
+                        merged_ids.append(did)
+                        merged_docs.append(ddoc)
+                merged_ids.extend(self._ids)
+                merged_docs.extend(self._docs)
+
+                self._ids = merged_ids
+                self._docs = merged_docs
+                self._tokenized = [_tokenize(d) for d in self._docs]
+                self._rebuild_bm25()
+
+            data = {"ids": self._ids, "docs": self._docs}
+            fd, tmp = tempfile.mkstemp(
+                dir=self._persist_path.parent, suffix=".tmp",
+            )
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        self._last_mtime = self._persist_path.stat().st_mtime
+                with os.fdopen(fd, "w") as f:
+                    json.dump(data, f)
+                os.replace(tmp, self._persist_path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+            self._last_mtime = self._persist_path.stat().st_mtime
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
 
     def _load(self):
         data = json.loads(self._persist_path.read_text())

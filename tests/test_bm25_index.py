@@ -1,3 +1,6 @@
+import threading
+import time
+
 from backend.ingestion.bm25_index import BM25Index
 
 
@@ -46,6 +49,42 @@ def test_multiple_instances_do_not_overwrite_each_others_updates(tmp_path):
 
     worker1.add(["d1"], ["alpha beta gamma"])
     worker2.add(["d2"], ["delta epsilon zeta"])
+
+    reloaded = BM25Index(persist_path=path)
+    alpha = {doc_id for doc_id, _score in reloaded.search("alpha", top_k=10)}
+    delta = {doc_id for doc_id, _score in reloaded.search("delta", top_k=10)}
+
+    assert "d1" in alpha
+    assert "d2" in delta
+
+
+def test_true_concurrent_saves_can_still_lose_updates(tmp_path):
+    path = tmp_path / "bm25.json"
+    worker1 = BM25Index(persist_path=path)
+    worker2 = BM25Index(persist_path=path)
+
+    barrier = threading.Barrier(2)
+    original_save_1 = worker1._save
+    original_save_2 = worker2._save
+
+    def delayed_save_1():
+        barrier.wait(timeout=2)
+        time.sleep(0.05)
+        original_save_1()
+
+    def delayed_save_2():
+        barrier.wait(timeout=2)
+        original_save_2()
+
+    worker1._save = delayed_save_1
+    worker2._save = delayed_save_2
+
+    t1 = threading.Thread(target=lambda: worker1.add(["d1"], ["alpha beta gamma"]))
+    t2 = threading.Thread(target=lambda: worker2.add(["d2"], ["delta epsilon zeta"]))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
 
     reloaded = BM25Index(persist_path=path)
     alpha = {doc_id for doc_id, _score in reloaded.search("alpha", top_k=10)}

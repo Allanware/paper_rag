@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import UploadFile
 
 from backend.auth.database import AuthDB
 from backend.ingestion.dependencies import reset
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import add_by_doi
+from backend.ingestion.router import add_by_doi, upload_pdf
 from backend.management.router import (
     AddMemberRequest,
     CreateProjectRequest,
@@ -136,6 +138,50 @@ class TestProjectRegressions:
                 )
 
         assert excinfo.value.status_code in {400, 404}
+        assert "project" in excinfo.value.detail.lower()
+
+    @pytest.mark.anyio
+    async def test_doi_ingest_non_admin_gets_404_for_nonexistent_project_before_membership_check(self, tmp_path):
+        """Non-admin DOI ingest should 404 on a nonexistent project, not 403 for missing membership."""
+        reset()
+        db = MagicMock()
+        db.is_project_member.return_value = False
+        pm = MagicMock()
+        pm.get.return_value = None
+
+        with patch("backend.ingestion.router.get_auth_db", return_value=db), \
+             patch("backend.ingestion.router.get_project_manager", return_value=pm):
+            with pytest.raises(HTTPException) as excinfo:
+                await add_by_doi(
+                    {"doi": "10.1234/ghost", "project": "ghost"},
+                    user={"sub": 1, "username": "member", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code == 404
+        assert "project" in excinfo.value.detail.lower()
+
+    @pytest.mark.anyio
+    async def test_upload_non_admin_gets_404_for_nonexistent_project_before_membership_check(self, tmp_path):
+        """Non-admin PDF upload should 404 on a nonexistent project, not 403 for missing membership."""
+        reset()
+        file = UploadFile(filename="paper.pdf", file=BytesIO(b"%PDF-fake"))
+        db = MagicMock()
+        db.is_project_member.return_value = False
+        pm = MagicMock()
+        pm.get.return_value = None
+
+        with patch("backend.ingestion.router.get_auth_db", return_value=db), \
+             patch("backend.ingestion.router.get_project_manager", return_value=pm):
+            with pytest.raises(HTTPException) as excinfo:
+                await upload_pdf(
+                    file=file,
+                    project="ghost",
+                    core=False,
+                    force=False,
+                    user={"sub": 1, "username": "member", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code == 404
         assert "project" in excinfo.value.detail.lower()
 
     @pytest.mark.anyio
