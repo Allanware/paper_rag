@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -8,7 +10,17 @@ from backend.auth.dependencies import get_current_user, get_optional_user
 from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
 from backend.models import CORE_MARKER
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["management"])
+
+
+def _unlink_pdf(doi: str) -> None:
+    """Delete the cached PDF for a DOI, if it exists."""
+    doi_filename = doi.replace("/", "_") + ".pdf"
+    pdf_path = backend.config.settings.raw_dir / doi_filename
+    if pdf_path.exists():
+        pdf_path.unlink()
 
 
 def _require_project_exists(name: str) -> None:
@@ -302,16 +314,28 @@ async def delete_paper(
         if not authorized:
             raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
 
-    count = store.delete_paper(paper_id)
+    # Remove metadata first (reversible / idempotent), then delete chunks
+    # last (irreversible) so a crash mid-way leaves metadata cleaned up and
+    # chunks still queryable rather than the reverse.
+    cleanup_errors: list[str] = []
     if paper_doi:
-        log.delete(paper_doi)
-        get_catalog().remove(paper_doi)
-        pm.remove_paper_from_all(paper_doi)
-        doi_filename = paper_doi.replace("/", "_") + ".pdf"
-        pdf_path = backend.config.settings.raw_dir / doi_filename
-        if pdf_path.exists():
-            pdf_path.unlink()
-    return {"paper_id": paper_id, "deleted_chunks": count}
+        for label, fn in [
+            ("ingestion log", lambda: log.delete(paper_doi)),
+            ("catalog", lambda: get_catalog().remove(paper_doi)),
+            ("project metadata", lambda: pm.remove_paper_from_all(paper_doi)),
+            ("PDF file", lambda: _unlink_pdf(paper_doi)),
+        ]:
+            try:
+                fn()
+            except Exception as e:
+                logger.error("Paper delete: %s cleanup failed for %s: %s", label, paper_doi, e)
+                cleanup_errors.append(f"{label}: {e}")
+
+    count = store.delete_paper(paper_id)
+    result: dict = {"paper_id": paper_id, "deleted_chunks": count}
+    if cleanup_errors:
+        result["warnings"] = cleanup_errors
+    return result
 
 
 # -- Member management --

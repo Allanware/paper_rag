@@ -5,6 +5,8 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+import logging
+
 from backend.auth.dependencies import get_optional_user
 from backend.ingestion.dependencies import get_auth_db, get_project_manager
 from backend.models import SearchResult
@@ -12,6 +14,8 @@ from backend.retrieval.search import retrieve
 from backend.retrieval.generator import generate_answer
 from backend.retrieval.feedback import self_feedback_loop
 from backend.retrieval.verifier import verify_citations
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["query"])
 
@@ -102,8 +106,12 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
         req.question, answer, results, project=req.project, core_only=core_only,
     )
 
-    # Stage 5: Citation verification
-    verified_answer = verify_citations(answer, results)
+    # Stage 5: Citation verification (non-fatal — return unverified answer on failure)
+    try:
+        verified_answer = verify_citations(answer, results)
+    except Exception as e:
+        logger.warning("Citation verification failed, returning unverified answer: %s", e)
+        verified_answer = answer
 
     # Inject reranker relevance scores into the References section
     score_map = _build_score_map(results)
@@ -111,11 +119,14 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
 
     # Build structured references for cited papers
     cited_keys = _extract_cited_keys(final_answer)
+    # Normalize cited keys so "and" vs "&" mismatches are resolved
+    cited_normalized = {_normalize_key(k) for k in cited_keys}
     paper_best: dict[str, dict] = {}
     for r in results:
         meta = r.metadata
         raw_key = meta.get("paper_authors", "")
-        if raw_key not in cited_keys:
+        norm_key = _normalize_key(raw_key)
+        if raw_key not in cited_keys and norm_key not in cited_normalized:
             continue
         pid = meta.get("paper_id", "")
         if pid not in paper_best or r.score > paper_best[pid]["relevance_score"]:

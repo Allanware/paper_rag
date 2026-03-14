@@ -467,11 +467,19 @@ async def upload_pdf(
             dest.unlink()
     elif result.get("shared") or result.get("moved_to_core"):
         # Metadata-only update — route to JSON files, then clean up uploaded file
-        _route_paper(result, project=project, core=core)
+        try:
+            _route_paper(result, project=project, core=core)
+        except Exception as e:
+            logger.error("Metadata routing failed for upload: %s", e)
+            result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
         if dest.exists():
             dest.unlink()
     else:
-        _route_paper(result, project=project, core=core)
+        try:
+            _route_paper(result, project=project, core=core)
+        except Exception as e:
+            logger.error("Metadata routing failed for upload: %s", e)
+            result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
         # Rename PDF to DOI-based filename for consistency
         doi = result.get("doi")
         if doi and dest.exists():
@@ -508,10 +516,14 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail=f"Project '{project}' does not exist")
     doi = extract_doi(doi_input)
     if not doi:
-        return {"error": "Invalid DOI"}
+        raise HTTPException(status_code=400, detail="Invalid DOI")
 
     result = await _ingest_pdf(None, project=project, doi=doi, force=force)
-    _route_paper(result, project=project, core=core)
+    try:
+        _route_paper(result, project=project, core=core)
+    except Exception as e:
+        logger.error("Metadata routing failed for DOI %s: %s", doi, e)
+        result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
     return result
 
 
