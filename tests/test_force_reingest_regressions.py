@@ -152,11 +152,8 @@ class TestForceReingestSecurity:
         mock_log = MagicMock()
         mock_log.try_claim.return_value = True
 
-        with patch("backend.ingestion.router.get_auth_db", return_value=mock_db), \
-             patch("backend.ingestion.router.get_store", return_value=mock_store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
-             patch("backend.ingestion.router.get_project_manager", return_value=MagicMock()), \
+        service = PaperService(store=mock_store, log=mock_log, catalog=MagicMock(), pm=MagicMock(), auth_db=mock_db)
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/force", "Replacement")), \
              patch(
@@ -218,7 +215,12 @@ class TestForceReingestSecurity:
             "chunk_count": 1,
         }
 
-        with patch("backend.ingestion.router.get_store", return_value=mock_store), \
+        from backend.ingestion.dependencies import get_auth_db
+        service = PaperService(
+            store=mock_store, log=get_ingestion_log(), catalog=get_catalog(),
+            pm=get_project_manager(), auth_db=get_auth_db(),
+        )
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "New Project Copy")), \
              patch(
@@ -324,11 +326,8 @@ class TestForceReingestSecurity:
         mock_log = MagicMock()
         mock_log.get_by_doi.return_value = {"status": "success"}
 
-        with patch("backend.ingestion.router.get_auth_db", return_value=FakeDB()), \
-             patch("backend.ingestion.router.get_project_manager", return_value=FakePM()), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
+        service = PaperService(store=store, log=mock_log, catalog=MagicMock(), pm=FakePM(), auth_db=FakeDB())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch(
                  "backend.paper_service.fetch_pdf_for_doi",
                  new_callable=AsyncMock,
@@ -391,11 +390,8 @@ class TestForceReingestSecurity:
         store.find_paper_by_doi.return_value = None
         store.add_chunks.return_value = ["chunk-1"]
 
-        with patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Admin Default")), \
              patch(

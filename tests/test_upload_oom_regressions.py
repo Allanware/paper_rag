@@ -44,13 +44,10 @@ async def test_upload_pdf_rejects_oversize_without_unbounded_read(tmp_path):
 
     mock_ingest = AsyncMock()
 
+    service = PaperService(store=MagicMock(), log=MagicMock(), catalog=MagicMock(), pm=MagicMock(), auth_db=MagicMock())
     with patch.object(backend.config.settings, "data_dir", Path(tmp_path)), \
          patch("backend.ingestion.router.MAX_UPLOAD_BYTES", 1024), \
-         patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
-         patch("backend.ingestion.router.get_store", return_value=MagicMock()), \
-         patch("backend.ingestion.router.get_ingestion_log", return_value=MagicMock()), \
-         patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
-         patch("backend.ingestion.router.get_project_manager", return_value=MagicMock()), \
+         patch("backend.ingestion.router.get_paper_service", return_value=service), \
          patch.object(PaperService, "ingest_and_route", mock_ingest):
         with pytest.raises(HTTPException) as excinfo:
             await upload_pdf(

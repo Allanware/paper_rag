@@ -8,9 +8,10 @@ from fastapi import HTTPException
 from starlette.datastructures import UploadFile
 
 from backend.auth.database import AuthDB
-from backend.ingestion.dependencies import reset
+from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, reset
 from backend.ingestion.parser import ParsedDocument
 from backend.ingestion.router import add_by_doi, upload_pdf
+from backend.paper_service import PaperService
 from backend.management.router import (
     AddMemberRequest,
     CreateProjectRequest,
@@ -117,7 +118,11 @@ class TestProjectRegressions:
         mock_store.find_paper_by_doi.return_value = None
         mock_store.add_chunks.return_value = ["chunk-1"]
 
-        with patch("backend.ingestion.router.get_store", return_value=mock_store), \
+        service = PaperService(
+            store=mock_store, log=get_ingestion_log(), catalog=get_catalog(),
+            pm=get_project_manager(), auth_db=get_auth_db(),
+        )
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/ghost", "Ghost Paper")), \
              patch(
@@ -149,8 +154,8 @@ class TestProjectRegressions:
         pm = MagicMock()
         pm.get.return_value = None
 
-        with patch("backend.ingestion.router.get_auth_db", return_value=db), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm):
+        service = PaperService(store=MagicMock(), log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=db)
+        with patch("backend.ingestion.router.get_paper_service", return_value=service):
             with pytest.raises(HTTPException) as excinfo:
                 await add_by_doi(
                     {"doi": "10.1234/ghost", "project": "ghost"},
@@ -170,8 +175,8 @@ class TestProjectRegressions:
         pm = MagicMock()
         pm.get.return_value = None
 
-        with patch("backend.ingestion.router.get_auth_db", return_value=db), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm):
+        service = PaperService(store=MagicMock(), log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=db)
+        with patch("backend.ingestion.router.get_paper_service", return_value=service):
             with pytest.raises(HTTPException) as excinfo:
                 await upload_pdf(
                     file=file,

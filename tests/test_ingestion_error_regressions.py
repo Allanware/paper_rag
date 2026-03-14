@@ -56,9 +56,8 @@ class TestIngestionErrorRegressions:
         pm.get.return_value = {"name": "proj-x"}
         pm.add_paper.side_effect = RuntimeError("project metadata write failed")
 
-        with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm):
+        service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service):
             result = await add_by_doi(
                 {"doi": doi, "project": "proj-x"},
                 user={"sub": 1, "username": "admin", "is_admin": True},
@@ -66,6 +65,9 @@ class TestIngestionErrorRegressions:
 
         assert result.get("error"), result
         store.delete_paper.assert_not_called()
+        # Verify store mutation was rolled back: project tag added then removed
+        store.add_project_to_paper.assert_called_once_with("existing-paper", "proj-x")
+        store.remove_project_from_paper.assert_called_once_with("existing-paper", "proj-x")
         record = log.get_by_doi(doi)
         assert record is not None
         assert record["status"] == "success"
@@ -90,8 +92,10 @@ class TestIngestionErrorRegressions:
         store.add_chunks.side_effect = add_chunks
         store.delete_paper.return_value = 1
 
-        with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
+        catalog = MagicMock()
+        catalog.append.side_effect = RuntimeError("catalog write failed")
+        service = PaperService(store=store, log=log, catalog=catalog, pm=MagicMock(), auth_db=MagicMock())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Paper")), \
              patch(
@@ -104,9 +108,7 @@ class TestIngestionErrorRegressions:
                      "year": 2025,
                      "journal": "J",
                  },
-             ), \
-             patch("backend.ingestion.router.get_catalog") as mock_catalog:
-            mock_catalog.return_value.append.side_effect = RuntimeError("catalog write failed")
+             ):
             result = await add_by_doi(
                 {"doi": doi, "core": True},
                 user={"sub": 1, "username": "admin", "is_admin": True},
@@ -164,10 +166,8 @@ class TestIngestionErrorRegressions:
         catalog.append.side_effect = RuntimeError("catalog write failed")
         pm = MagicMock()
 
-        with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
              patch(
@@ -236,10 +236,8 @@ class TestIngestionErrorRegressions:
         }
         store.move_paper_to_core.return_value = 4
 
-        with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch.object(catalog, "append", side_effect=RuntimeError("catalog write failed")):
             result = await add_by_doi(
                 {"doi": doi, "core": True},
@@ -251,6 +249,11 @@ class TestIngestionErrorRegressions:
         assert record is not None
         assert record["status"] == "success"
         assert record["paper_id"] == "existing-paper"
+
+        # Verify store mutation was rolled back
+        store.move_paper_to_core.assert_called_once()
+        store.add_project_to_paper.assert_called_once_with("existing-paper", "proj-y")
+        store.remove_project_from_paper.assert_called_once_with("existing-paper", "__core__")
 
         with patch("backend.management.router.get_catalog", return_value=catalog), \
              patch("backend.management.router.get_ingestion_log", return_value=log), \
@@ -339,12 +342,9 @@ class TestIngestionErrorRegressions:
                 warnings=["Metadata routing failed, paper rolled back: catalog write failed"],
             )
 
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
         with patch.object(backend.config.settings, "data_dir", tmp_path), \
-             patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
-             patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
-             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+             patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch.object(
                  PaperService, "ingest_and_route",
                  side_effect=fake_ingest_and_route,

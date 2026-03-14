@@ -318,25 +318,49 @@ class PaperService:
     def route_paper(self, result: IngestionOutcome, *, scope: PaperScope) -> None:
         """Route a successfully ingested paper to the catalog or project papers.
 
-        Handles three cases:
-        - Normal ingestion: route to core catalog or project papers.json.
-        - SharedResult: paper shared to new project (metadata already updated in store).
-        - MovedToCoreResult: paper moved from project(s) to core (metadata already updated).
+        For SharedResult and MovedToCoreResult, performs the store mutation
+        and catalog/project update together.  If the catalog/project update
+        fails, the store mutation is rolled back before re-raising.
         """
         project = scope.name if isinstance(scope, ProjectScope) else None
         core = isinstance(scope, CoreScope)
 
         if isinstance(result, MovedToCoreResult):
+            self.store.move_paper_to_core(result.paper_id)
             entry = self._build_catalog_entry_from_outcome(result)
-            if entry:
-                self.catalog.append(entry)
-                self.pm.remove_paper_from_all(result.doi)
+            try:
+                if entry:
+                    self.catalog.append(entry)
+                    self.pm.remove_paper_from_all(result.doi)
+            except Exception:
+                # Roll back: restore original project tags
+                for proj in result.previous_projects:
+                    try:
+                        self.store.add_project_to_paper(result.paper_id, proj)
+                    except Exception as rb_err:
+                        logger.error("Rollback add_project %s failed: %s", proj, rb_err)
+                try:
+                    self.store.remove_project_from_paper(result.paper_id, CORE_MARKER)
+                except Exception as rb_err:
+                    logger.error("Rollback remove CORE_MARKER failed: %s", rb_err)
+                raise
             return
 
         if isinstance(result, SharedResult):
+            if not project:
+                return
+            self.store.add_project_to_paper(result.paper_id, project)
             entry = self._build_catalog_entry_from_outcome(result)
-            if entry and project:
-                self.pm.add_paper(project, entry)
+            try:
+                if entry:
+                    self.pm.add_paper(project, entry)
+            except Exception:
+                # Roll back: remove the project tag we just added
+                try:
+                    self.store.remove_project_from_paper(result.paper_id, project)
+                except Exception as rb_err:
+                    logger.error("Rollback remove_project %s failed: %s", project, rb_err)
+                raise
             return
 
         if not isinstance(result, IngestResult):
@@ -483,13 +507,9 @@ class PaperService:
                 )
 
             # Scenario 2: Paper is in project(s), trying to add to core → auto-move
+            # Store mutation deferred to route_paper for atomicity.
             if not is_existing_core and existing_project_names and not project:
-                updated = self.store.move_paper_to_core(existing["paper_id"])
                 project_list = ", ".join(existing_project_names)
-                logger.info(
-                    "Moved paper %s from projects [%s] to core (%d chunks updated)",
-                    existing["paper_id"], project_list, updated,
-                )
                 return MovedToCoreResult(
                     paper_id=existing["paper_id"],
                     title=existing["paper_title"],
@@ -506,12 +526,8 @@ class PaperService:
                 )
 
             # Scenario 3: Paper is in project Y, trying to add to project X → share
+            # Store mutation deferred to route_paper for atomicity.
             if project and project not in existing_projects:
-                updated = self.store.add_project_to_paper(existing["paper_id"], project)
-                logger.info(
-                    "Shared paper %s with project %s (%d chunks updated)",
-                    existing["paper_id"], project, updated,
-                )
                 return SharedResult(
                     paper_id=existing["paper_id"],
                     title=existing["paper_title"],

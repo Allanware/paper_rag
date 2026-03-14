@@ -58,13 +58,22 @@ class FakeStore:
 
     def add_project_to_paper(self, paper_id, project):
         if paper_id in self._papers:
-            self._papers[paper_id]["projects"].append(project)
+            if project not in self._papers[paper_id]["projects"]:
+                self._papers[paper_id]["projects"].append(project)
             return self._papers[paper_id]["chunk_count"]
         return 0
 
     def move_paper_to_core(self, paper_id):
         if paper_id in self._papers:
             self._papers[paper_id]["projects"] = ["__core__"]
+            return self._papers[paper_id]["chunk_count"]
+        return 0
+
+    def remove_project_from_paper(self, paper_id, project):
+        if paper_id in self._papers:
+            projs = self._papers[paper_id]["projects"]
+            if project in projs:
+                projs.remove(project)
             return self._papers[paper_id]["chunk_count"]
         return 0
 
@@ -184,11 +193,11 @@ async def test_scenario2_project_paper_moved_to_core(tmp_path):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        result1 = await service.ingest_and_route(pdf, ProjectScope("proj-y"), doi="10.1234/test")
         assert isinstance(result1, IngestResult)
         assert result1.chunks > 0
 
-        result2 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        result2 = await service.ingest_and_route(pdf, CoreScope(), doi="10.1234/test")
         assert isinstance(result2, MovedToCoreResult)
         assert "proj-y" in result2.message
         assert "Core Library" in result2.message
@@ -204,11 +213,11 @@ async def test_scenario3_project_paper_shared_to_another(tmp_path):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        result1 = await service.ingest_and_route(pdf, ProjectScope("proj-y"), doi="10.1234/test")
         assert isinstance(result1, IngestResult)
         assert result1.chunks > 0
 
-        result2 = await service.ingest_pdf(pdf, ProjectScope("proj-x"), doi="10.1234/test")
+        result2 = await service.ingest_and_route(pdf, ProjectScope("proj-x"), doi="10.1234/test")
         assert isinstance(result2, SharedResult)
         assert result2.paper_id == result1.paper_id
         assert "proj-x" in result2.message
@@ -224,14 +233,14 @@ async def test_scenario2_multi_project_paper_moved_to_core(tmp_path):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        result1 = await service.ingest_and_route(pdf, ProjectScope("proj-y"), doi="10.1234/test")
         assert isinstance(result1, IngestResult)
         assert result1.chunks > 0
 
-        result2 = await service.ingest_pdf(pdf, ProjectScope("proj-x"), doi="10.1234/test")
+        result2 = await service.ingest_and_route(pdf, ProjectScope("proj-x"), doi="10.1234/test")
         assert isinstance(result2, SharedResult)
 
-        result3 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        result3 = await service.ingest_and_route(pdf, CoreScope(), doi="10.1234/test")
         assert isinstance(result3, MovedToCoreResult)
         assert "proj-y" in result3.message
         assert "proj-x" in result3.message

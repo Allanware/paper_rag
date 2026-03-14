@@ -8,10 +8,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
 import backend.config
 from backend.auth.dependencies import get_current_user
-from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
+from backend.ingestion.dependencies import get_paper_service
 from backend.ingestion.metadata import extract_doi
 from backend.models import IngestResult
-from backend.paper_service import PaperService
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +30,7 @@ async def upload_pdf(
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted")
 
-    service = PaperService(get_store(), get_ingestion_log(), get_catalog(), get_project_manager(), get_auth_db())
+    service = get_paper_service()
     scope = service.resolve_and_authorize(
         project=project, core=core, force=force, user=user,
     )
@@ -77,7 +76,7 @@ async def upload_pdf(
 
 @router.post("/doi")
 async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
-    service = PaperService(get_store(), get_ingestion_log(), get_catalog(), get_project_manager(), get_auth_db())
+    service = get_paper_service()
     scope = service.resolve_and_authorize(
         project=body.get("project"),
         core=body.get("core", False),
