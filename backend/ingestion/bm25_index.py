@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
 from rank_bm25 import BM25Okapi
@@ -11,7 +13,12 @@ def _tokenize(text: str) -> list[str]:
 
 
 class BM25Index:
-    """In-memory BM25 index with JSON persistence and incremental updates."""
+    """In-memory BM25 index with JSON persistence and incremental updates.
+
+    Multi-worker safe: reloads from disk before every mutating operation
+    so changes from other workers are merged, and writes use atomic
+    rename to prevent torn reads.
+    """
 
     def __init__(self, persist_path: Path | None = None):
         self._persist_path = persist_path
@@ -19,6 +26,7 @@ class BM25Index:
         self._docs: list[str] = []
         self._tokenized: list[list[str]] = []
         self._bm25: BM25Okapi | None = None
+        self._last_mtime: float = 0.0
 
         if persist_path and persist_path.exists():
             self._load()
@@ -31,6 +39,8 @@ class BM25Index:
 
     def add(self, ids: list[str], texts: list[str]):
         """Add documents to the index. Handles upserts (existing IDs replaced)."""
+        self._reload_if_changed()
+
         existing = set(ids) & set(self._ids)
         if existing:
             self._remove_ids(existing)
@@ -45,6 +55,8 @@ class BM25Index:
 
     def delete_by_prefix(self, prefix: str):
         """Delete all documents whose ID starts with prefix."""
+        self._reload_if_changed()
+
         to_remove = {id_ for id_ in self._ids if id_.startswith(prefix)}
         if to_remove:
             self._remove_ids(to_remove)
@@ -64,6 +76,8 @@ class BM25Index:
 
     def search(self, query: str, top_k: int = 10) -> list[tuple[str, float]]:
         """Return list of (doc_id, score) sorted by BM25 score descending."""
+        self._reload_if_changed()
+
         if not self._bm25 or not self._ids:
             return []
 
@@ -79,7 +93,22 @@ class BM25Index:
             return
         self._persist_path.parent.mkdir(parents=True, exist_ok=True)
         data = {"ids": self._ids, "docs": self._docs}
-        self._persist_path.write_text(json.dumps(data))
+        # Atomic write: write to temp file then rename so readers never
+        # see a partially-written file.
+        fd, tmp = tempfile.mkstemp(
+            dir=self._persist_path.parent, suffix=".tmp",
+        )
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f)
+            os.replace(tmp, self._persist_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        self._last_mtime = self._persist_path.stat().st_mtime
 
     def _load(self):
         data = json.loads(self._persist_path.read_text())
@@ -87,3 +116,15 @@ class BM25Index:
         self._docs = data["docs"]
         self._tokenized = [_tokenize(d) for d in self._docs]
         self._rebuild_bm25()
+        self._last_mtime = self._persist_path.stat().st_mtime
+
+    def _reload_if_changed(self):
+        """Reload from disk if another process has updated the file."""
+        if not self._persist_path or not self._persist_path.exists():
+            return
+        try:
+            mtime = self._persist_path.stat().st_mtime
+        except OSError:
+            return
+        if mtime > self._last_mtime:
+            self._load()

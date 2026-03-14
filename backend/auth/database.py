@@ -247,17 +247,23 @@ class AuthDB:
 
     # -- Invite codes --
 
-    def create_invite_code(self, created_by: int) -> dict:
+    def create_invite_code(self, created_by: int, _max_retries: int = 5) -> dict:
         alphabet = string.ascii_uppercase + string.digits
-        code = "".join(secrets.choice(alphabet) for _ in range(8))
         now = datetime.now(timezone.utc).isoformat()
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO invite_codes (code, created_by, created_at) VALUES (?, ?, ?)",
-                (code, created_by, now),
-            )
-            self._conn.commit()
-        return {"code": code, "created_by": created_by, "created_at": now}
+        for attempt in range(_max_retries):
+            code = "".join(secrets.choice(alphabet) for _ in range(8))
+            try:
+                with self._lock:
+                    self._conn.execute(
+                        "INSERT INTO invite_codes (code, created_by, created_at) VALUES (?, ?, ?)",
+                        (code, created_by, now),
+                    )
+                    self._conn.commit()
+                return {"code": code, "created_by": created_by, "created_at": now}
+            except sqlite3.IntegrityError:
+                if attempt == _max_retries - 1:
+                    raise
+                continue
 
     def list_invite_codes(self) -> list[dict]:
         with self._lock:

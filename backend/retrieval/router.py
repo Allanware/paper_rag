@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from backend.auth.dependencies import get_optional_user
-from backend.ingestion.dependencies import get_auth_db
+from backend.ingestion.dependencies import get_auth_db, get_project_manager
 from backend.models import SearchResult
 from backend.retrieval.search import retrieve
 from backend.retrieval.generator import generate_answer
@@ -78,6 +78,9 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
     if req.project:
         if user is None:
             raise HTTPException(status_code=401, detail="Not authenticated")
+        pm = get_project_manager()
+        if pm.get(req.project) is None:
+            raise HTTPException(status_code=404, detail=f"Project '{req.project}' does not exist")
         db = get_auth_db()
         if not user.get("is_admin") and not db.is_project_member(req.project, user["sub"]):
             raise HTTPException(status_code=403, detail="Not a member of this project")
