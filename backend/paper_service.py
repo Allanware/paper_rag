@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -33,6 +34,14 @@ from backend.models import (
 logger = logging.getLogger(__name__)
 
 MAX_CHUNKS = 5000
+
+
+@dataclass
+class _ForceContext:
+    """Metadata for force-reingest cleanup, private to PaperService."""
+    old_paper_id: str
+    old_log_entry: dict | None
+    old_projects: list[str]
 
 
 def _format_authors(authors_raw) -> str:
@@ -72,6 +81,7 @@ class PaperService:
         self.catalog = catalog
         self.pm = pm
         self.auth_db = auth_db
+        self._force_ctx: _ForceContext | None = None
 
     # ------------------------------------------------------------------
     # Public API
@@ -126,6 +136,7 @@ class PaperService:
         # --- Step 3: Duplicate check ---
         force_old_paper_id: str | None = None
         force_old_log_entry: dict | None = None
+        force_old_projects: list[str] = []
 
         if not force:
             outcome = self._check_duplicate(doi, scope)
@@ -136,6 +147,7 @@ class PaperService:
             if existing:
                 force_old_paper_id = existing["paper_id"]
                 force_old_log_entry = self.log.get_by_doi(doi)
+                force_old_projects = existing.get("projects", [])
                 logger.info(
                     "Force re-ingest: will replace paper %s (DOI: %s) after successful re-ingestion",
                     force_old_paper_id, doi,
@@ -296,7 +308,17 @@ class PaperService:
             warnings=warnings,
         ))
 
-        result = IngestResult(
+        # Store force context for cleanup/rollback after routing
+        if force_old_paper_id:
+            self._force_ctx = _ForceContext(
+                old_paper_id=force_old_paper_id,
+                old_log_entry=force_old_log_entry,
+                old_projects=force_old_projects,
+            )
+        else:
+            self._force_ctx = None
+
+        return IngestResult(
             paper_id=paper_id,
             title=paper.title,
             authors=paper.authors,
@@ -306,10 +328,6 @@ class PaperService:
             chunks=len(chunks),
             warnings=warnings,
         )
-        # Attach force metadata for caller to handle cleanup after routing
-        result._force_old_paper_id = force_old_paper_id  # type: ignore[attr-defined]
-        result._force_old_log_entry = force_old_log_entry  # type: ignore[attr-defined]
-        return result
 
     # ------------------------------------------------------------------
     # Routing — called by the router after ingest_pdf returns
@@ -333,6 +351,12 @@ class PaperService:
                     self.catalog.append(entry)
                     self.pm.remove_paper_from_all(result.doi)
             except Exception:
+                # Roll back: undo catalog.append if it succeeded
+                if entry:
+                    try:
+                        self.catalog.remove(result.doi)
+                    except Exception as rb_err:
+                        logger.error("Rollback catalog.remove(%s) failed: %s", result.doi, rb_err)
                 # Roll back: restore original project tags
                 for proj in result.previous_projects:
                     try:
@@ -374,27 +398,44 @@ class PaperService:
         elif project:
             self.pm.add_paper(project, entry)
 
-    def cleanup_force_old_paper(self, result: IngestResult) -> None:
-        """After routing succeeds, delete the old paper that was force-replaced."""
-        old_id = getattr(result, "_force_old_paper_id", None)
-        if not old_id:
+    def cleanup_force_old_paper(
+        self, result: IngestResult, ctx: _ForceContext | None, scope: PaperScope,
+    ) -> None:
+        """After routing succeeds, clean up the old paper's metadata and chunks.
+
+        Removes old metadata only from locations the old paper occupied
+        that were NOT just overwritten by the new paper's routing (which
+        deduplicates by DOI).
+        """
+        if not ctx:
             return
         doi = result.doi or ""
+        new_project = scope.name if isinstance(scope, ProjectScope) else None
+        new_is_core = isinstance(scope, CoreScope)
         try:
-            self.store.delete_paper(old_id)
-            self.catalog.remove(doi)
-            self.pm.remove_paper_from_all(doi)
-            logger.info("Force re-ingest: removed old paper %s (DOI: %s)", old_id, doi)
+            # Remove old catalog entry only if new paper didn't go to core
+            # (if it did, catalog.append already overwrote by DOI dedup)
+            if CORE_MARKER in ctx.old_projects and not new_is_core:
+                self.catalog.remove(doi)
+            # Remove old project entries only if new paper didn't go to the same project
+            # (if it did, pm.add_paper already overwrote by DOI dedup)
+            for proj in ctx.old_projects:
+                if proj != CORE_MARKER and proj != new_project:
+                    self.pm.remove_paper(proj, doi)
+            self.store.delete_paper(ctx.old_paper_id)
+            logger.info("Force re-ingest: removed old paper %s (DOI: %s)", ctx.old_paper_id, doi)
         except Exception as e:
             logger.error("Force re-ingest cleanup failed for %s: %s", doi, e)
             result.warnings.append(
                 f"Replacement ingested but old paper cleanup failed: {e}"
             )
 
-    def rollback_new_ingest(self, result: IngestResult, doi: str | None, route_error: Exception) -> IngestionError:
+    def rollback_new_ingest(
+        self, result: IngestResult, doi: str | None, route_error: Exception, ctx: _ForceContext | None,
+    ) -> IngestionError:
         """Roll back a successful ingest when metadata routing fails."""
         paper_id = result.paper_id
-        old_log = getattr(result, "_force_old_log_entry", None)
+        old_log = ctx.old_log_entry if ctx else None
 
         if paper_id:
             try:
@@ -469,12 +510,13 @@ class PaperService:
 
         # IngestResult — route, then cleanup old paper on force
         assert isinstance(result, IngestResult)
+        force_ctx = self._force_ctx
         try:
             self.route_paper(result, scope=scope)
-            self.cleanup_force_old_paper(result)
+            self.cleanup_force_old_paper(result, force_ctx, scope)
         except Exception as e:
             logger.error("Metadata routing failed for IngestResult: %s — rolling back", e)
-            return self.rollback_new_ingest(result, result.doi, e)
+            return self.rollback_new_ingest(result, result.doi, e, force_ctx)
 
         return result
 
@@ -726,11 +768,13 @@ class PaperService:
         self._authorize_delete(paper_projects, project, user, is_shared, non_core_projects, locations)
 
         # Scoped removal: remove paper from a specific project only (when truly shared)
+        # Metadata first (pm.remove_paper), then store tag — if metadata
+        # fails the store tag stays intact and the paper remains accessible.
         if project and is_shared:
             if project not in non_core_projects:
                 raise HTTPException(status_code=404, detail=f"Paper not found in project '{project}'")
-            self.store.remove_project_from_paper(paper_id, project)
             self.pm.remove_paper(project, paper_doi)
+            self.store.remove_project_from_paper(paper_id, project)
             return ScopedRemoveResult(paper_id=paper_id, removed_from=project)
 
         # Single-location paper: full delete
@@ -738,7 +782,12 @@ class PaperService:
             if project not in non_core_projects:
                 raise HTTPException(status_code=404, detail=f"Paper not found in project '{project}'")
 
-        # Remove metadata first (reversible / idempotent), then delete chunks
+        # Delete chunks first (irreversible), then clean up metadata.
+        # If chunk deletion fails, metadata stays intact and the paper
+        # remains fully searchable.
+        count = self.store.delete_paper(paper_id)
+
+        cleanup_warnings: list[str] = []
         if paper_doi:
             for label, fn in [
                 ("ingestion log", lambda: self.log.delete(paper_doi)),
@@ -749,15 +798,10 @@ class PaperService:
                 try:
                     fn()
                 except Exception as e:
-                    logger.error("Paper delete aborted: %s cleanup failed for %s: %s", label, paper_doi, e)
-                    return DeleteResult(
-                        paper_id=paper_id,
-                        deleted_chunks=0,
-                        warnings=[f"Delete aborted: {label} cleanup failed ({e}). Paper is still searchable."],
-                    )
+                    logger.error("Paper delete: %s cleanup failed for %s: %s", label, paper_doi, e)
+                    cleanup_warnings.append(f"{label} cleanup failed ({e})")
 
-        count = self.store.delete_paper(paper_id)
-        return DeleteResult(paper_id=paper_id, deleted_chunks=count)
+        return DeleteResult(paper_id=paper_id, deleted_chunks=count, warnings=cleanup_warnings)
 
     # ------------------------------------------------------------------
     # Authorization (centralized)

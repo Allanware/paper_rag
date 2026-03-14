@@ -232,13 +232,9 @@ class TestProjectRegressions:
         db.seed_admin("admin", "secretpw")
         mock_pm = MagicMock()
         mock_pm.get.return_value = None
-        mock_store = MagicMock()
-        mock_log = MagicMock()
 
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
-             patch("backend.management.router.get_store", return_value=mock_store), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
             with pytest.raises(HTTPException) as excinfo:
                 await delete_project(
                     "ghost",
@@ -247,8 +243,6 @@ class TestProjectRegressions:
 
         assert excinfo.value.status_code == 404
         assert "project" in excinfo.value.detail.lower()
-        mock_store.assert_not_called()
-        mock_log.assert_not_called()
 
     @pytest.mark.anyio
     async def test_list_papers_rejects_nonexistent_project_for_admin(self, tmp_path):
@@ -258,13 +252,9 @@ class TestProjectRegressions:
         db.seed_admin("admin", "secretpw")
         mock_pm = MagicMock()
         mock_pm.get.return_value = None
-        mock_catalog = MagicMock()
-        mock_log = MagicMock()
 
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
-             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
             with pytest.raises(HTTPException) as excinfo:
                 await list_papers(
                     project="ghost",
@@ -273,8 +263,6 @@ class TestProjectRegressions:
 
         assert excinfo.value.status_code == 404
         assert "project" in excinfo.value.detail.lower()
-        mock_catalog.assert_not_called()
-        mock_log.assert_not_called()
 
     @pytest.mark.anyio
     async def test_list_papers_rejects_nonexistent_project_before_membership_check(self, tmp_path):
@@ -283,13 +271,9 @@ class TestProjectRegressions:
         user = db.create_user("member", "secretpw")
         mock_pm = MagicMock()
         mock_pm.get.return_value = None
-        mock_catalog = MagicMock()
-        mock_log = MagicMock()
 
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
-             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+             patch("backend.management.router.get_project_manager", return_value=mock_pm):
             with pytest.raises(HTTPException) as excinfo:
                 await list_papers(
                     project="ghost",
@@ -298,5 +282,3 @@ class TestProjectRegressions:
 
         assert excinfo.value.status_code == 404
         assert "project" in excinfo.value.detail.lower()
-        mock_catalog.assert_not_called()
-        mock_log.assert_not_called()

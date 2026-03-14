@@ -29,6 +29,7 @@ class BM25Index:
         self._tokenized: list[list[str]] = []
         self._bm25: BM25Okapi | None = None
         self._last_mtime: float = 0.0
+        self._deleted_prefixes: set[str] = set()
 
         if persist_path and persist_path.exists():
             self._load()
@@ -57,6 +58,7 @@ class BM25Index:
         """Delete all documents whose ID starts with prefix."""
         to_remove = {id_ for id_ in self._ids if id_.startswith(prefix)}
         if to_remove:
+            self._deleted_prefixes.add(prefix)
             self._remove_ids(to_remove)
             self._rebuild_bm25()
             self._save()
@@ -108,13 +110,17 @@ class BM25Index:
 
                 # Merge: start with disk state, then overlay our in-memory state.
                 # Our in-memory IDs take precedence (they are the latest mutations).
+                # Exclude disk IDs matching any prefix we explicitly deleted.
                 merged_ids: list[str] = []
                 merged_docs: list[str] = []
                 our_id_set = set(self._ids)
                 for did, ddoc in zip(disk_ids, disk_docs):
-                    if did not in our_id_set:
-                        merged_ids.append(did)
-                        merged_docs.append(ddoc)
+                    if did in our_id_set:
+                        continue
+                    if any(did.startswith(p) for p in self._deleted_prefixes):
+                        continue
+                    merged_ids.append(did)
+                    merged_docs.append(ddoc)
                 merged_ids.extend(self._ids)
                 merged_docs.extend(self._docs)
 
@@ -138,6 +144,7 @@ class BM25Index:
                     pass
                 raise
             self._last_mtime = self._persist_path.stat().st_mtime
+            self._deleted_prefixes.clear()
         finally:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)

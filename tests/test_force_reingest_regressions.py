@@ -125,8 +125,9 @@ class TestForceReingestSecurity:
         assert len(duplicates) == 1, (first_result, second_result)
         assert "already being re-ingested" in duplicates[0].message
         assert len(store.added) == 1
-        # Force cleanup metadata is attached for the caller to handle
-        assert getattr(successes[0], "_force_old_paper_id", None) == "old-paper-id"
+        # Force context stored on service instance for cleanup after routing
+        assert service._force_ctx is not None
+        assert service._force_ctx.old_paper_id == "old-paper-id"
 
     @pytest.mark.anyio
     async def test_non_admin_cannot_force_replace_existing_doi(self, tmp_path):
@@ -288,10 +289,11 @@ class TestForceReingestSecurity:
              ):
             result = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/cleanup", force=True)
 
-        # Force cleanup is deferred to the caller; ingest_pdf returns
-        # _force_old_paper_id for the caller to handle cleanup.
+        # Force cleanup is deferred to the caller; ingest_pdf stores
+        # force context on the service instance for cleanup after routing.
         assert isinstance(result, IngestResult)
-        assert getattr(result, "_force_old_paper_id", None) == "old-paper-id"
+        assert service._force_ctx is not None
+        assert service._force_ctx.old_paper_id == "old-paper-id"
         # The force lock must still be released for future attempts
         assert log.force_claim("10.1234/cleanup") is True
         log.force_release("10.1234/cleanup")
@@ -467,11 +469,11 @@ class TestForceReingestSecurity:
              ):
             result = await service.ingest_pdf(pdf, CoreScope(), doi=doi, force=True)
 
-        # Force cleanup is deferred to the caller; ingest_pdf returns the
-        # old paper info so the caller can clean up after routing succeeds.
+        # Force cleanup is deferred to the caller; ingest_pdf stores the
+        # old paper info on the service so the caller can clean up after routing.
         assert isinstance(result, IngestResult)
-        assert getattr(result, "_force_old_paper_id", None) == "old-paper-id"
-        old_entry = getattr(result, "_force_old_log_entry", None)
-        assert old_entry is not None
-        assert old_entry["paper_id"] == "old-paper-id"
-        assert old_entry["status"] == "success"
+        assert service._force_ctx is not None
+        assert service._force_ctx.old_paper_id == "old-paper-id"
+        assert service._force_ctx.old_log_entry is not None
+        assert service._force_ctx.old_log_entry["paper_id"] == "old-paper-id"
+        assert service._force_ctx.old_log_entry["status"] == "success"

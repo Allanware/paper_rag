@@ -5,11 +5,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-import backend.config
 from backend.auth.dependencies import get_current_user, get_optional_user
-from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, get_store
-from backend.models import CORE_MARKER
-from backend.paper_service import PaperService
+from backend.ingestion.dependencies import get_auth_db, get_paper_service, get_project_manager
 
 logger = logging.getLogger(__name__)
 
@@ -37,34 +34,20 @@ class TransferCreatorRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Legacy wrappers — preserve imports for backward compat (tests, auth/router)
+# Helpers — used by endpoints and tests
 # ---------------------------------------------------------------------------
-
-def _format_authors(authors_raw) -> str:
-    """Legacy wrapper — delegates to paper_service._format_authors."""
-    from backend.paper_service import _format_authors as _fmt
-    return _fmt(authors_raw)
-
-
-def _unlink_pdf(doi: str) -> None:
-    """Legacy wrapper — delegates to paper_service._unlink_pdf."""
-    from backend.paper_service import _unlink_pdf as _ul
-    _ul(doi)
-
 
 def _build_paper_list(
     project: str | None = None,
     scope: str | None = None,
 ) -> list[dict]:
-    """Legacy wrapper — delegates to PaperService.list_papers."""
-    service = PaperService(get_store(), get_ingestion_log(), get_catalog(), get_project_manager(), get_auth_db())
-    return service.list_papers(project=project, scope=scope)
+    """Delegates to PaperService.list_papers."""
+    return get_paper_service().list_papers(project=project, scope=scope)
 
 
 def cleanup_project_papers(name: str) -> int:
-    """Legacy wrapper — delegates to PaperService.cleanup_project_papers."""
-    service = PaperService(get_store(), get_ingestion_log(), get_catalog(), get_project_manager(), get_auth_db())
-    return service.cleanup_project_papers(name)
+    """Delegates to PaperService.cleanup_project_papers."""
+    return get_paper_service().cleanup_project_papers(name)
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +139,7 @@ async def delete_paper(
     project: str | None = Query(None),
     user: dict = Depends(get_current_user),
 ):
-    service = PaperService(get_store(), get_ingestion_log(), get_catalog(), get_project_manager(), get_auth_db())
+    service = get_paper_service()
     outcome = service.delete_paper(paper_id, project=project, user=user)
     return outcome._serialize()
 

@@ -1,10 +1,11 @@
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.management.projects import ProjectManager
 from backend.metadata_db import MetadataDB
 from backend.models import IngestionRecord
+from backend.paper_service import PaperService
 
 
 def _setup(tmp_path):
@@ -66,9 +67,8 @@ def _setup(tmp_path):
 def test_list_all_papers_returns_core_and_all_project(tmp_path):
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list()
     # "All" includes core + all project papers (but only if ingested)
     assert len(papers) == 2
@@ -81,9 +81,8 @@ def test_list_all_papers_returns_core_and_all_project(tmp_path):
 def test_list_core_only(tmp_path):
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(scope="core")
     # scope=core returns only core catalog papers
     assert len(papers) == 1
@@ -93,9 +92,8 @@ def test_list_core_only(tmp_path):
 def test_list_papers_with_project_includes_core_and_project(tmp_path):
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(project="proj1")
     dois = {p["paper_doi"] for p in papers}
     assert "10.1/core" in dois
@@ -105,9 +103,8 @@ def test_list_papers_with_project_includes_core_and_project(tmp_path):
 def test_list_papers_enriches_with_chunk_count(tmp_path):
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(project=None)
     core = next(p for p in papers if p["paper_doi"] == "10.1/core")
     assert core["chunk_count"] == 10
@@ -116,9 +113,8 @@ def test_list_papers_enriches_with_chunk_count(tmp_path):
 def test_paper_has_expected_fields(tmp_path):
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(project=None)
     paper = papers[0]
     for field in ["paper_id", "paper_title", "paper_authors", "paper_year",
@@ -130,9 +126,8 @@ def test_project_paper_metadata_from_project_not_catalog(tmp_path):
     """Project-specific papers get metadata from project papers.json, not catalog."""
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(project="proj1")
     proj_paper = next(p for p in papers if p["paper_doi"] == "10.1/proj-paper")
     assert proj_paper["paper_title"] == "Project Paper"
@@ -144,9 +139,8 @@ def test_group_field_assignment(tmp_path):
     """Core papers get group 'Core Library', project papers get project name."""
     from backend.management.router import _build_paper_list
     catalog, log, pm = _setup(tmp_path)
-    with patch("backend.management.router.get_catalog", return_value=catalog), \
-         patch("backend.management.router.get_ingestion_log", return_value=log), \
-         patch("backend.management.router.get_project_manager", return_value=pm):
+    service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+    with patch("backend.management.router.get_paper_service", return_value=service):
         papers = _build_paper_list(project="proj1")
     core = next(p for p in papers if p["paper_doi"] == "10.1/core")
     proj = next(p for p in papers if p["paper_doi"] == "10.1/proj-paper")

@@ -24,6 +24,52 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
     )
 
 
+class _StateStore:
+    def __init__(self, papers: list[dict] | None = None):
+        self._papers: dict[str, dict] = {
+            p["paper_id"]: dict(p) for p in (papers or [])
+        }
+
+    def find_paper_by_doi(self, doi: str):
+        for paper in self._papers.values():
+            if paper.get("paper_doi") == doi:
+                return paper
+        return None
+
+    def add_chunks(self, _texts, metadatas):
+        meta = metadatas[0]
+        self._papers[meta.paper_id] = {
+            "paper_id": meta.paper_id,
+            "paper_title": meta.paper_title,
+            "paper_authors": meta.paper_authors,
+            "paper_year": meta.paper_year,
+            "paper_doi": meta.paper_doi,
+            "paper_journal": meta.paper_journal,
+            "projects": list(meta.projects),
+            "chunk_count": len(metadatas),
+        }
+        return [f"{m.paper_id}::chunk{m.chunk_index}" for m in metadatas]
+
+    def delete_paper(self, paper_id: str):
+        return 1 if self._papers.pop(paper_id, None) else 0
+
+    def add_project_to_paper(self, paper_id: str, project: str):
+        paper = self._papers[paper_id]
+        if project not in paper["projects"]:
+            paper["projects"].append(project)
+        return paper["chunk_count"]
+
+    def remove_project_from_paper(self, paper_id: str, project: str):
+        paper = self._papers[paper_id]
+        paper["projects"] = [p for p in paper["projects"] if p != project]
+        return paper["chunk_count"]
+
+    def move_paper_to_core(self, paper_id: str):
+        paper = self._papers[paper_id]
+        paper["projects"] = ["__core__"]
+        return paper["chunk_count"]
+
+
 class TestIngestionErrorRegressions:
     @pytest.mark.anyio
     async def test_shared_route_failure_does_not_delete_existing_paper_or_success_log(self, tmp_path):
@@ -255,9 +301,8 @@ class TestIngestionErrorRegressions:
         store.add_project_to_paper.assert_called_once_with("existing-paper", "proj-y")
         store.remove_project_from_paper.assert_called_once_with("existing-paper", "__core__")
 
-        with patch("backend.management.router.get_catalog", return_value=catalog), \
-             patch("backend.management.router.get_ingestion_log", return_value=log), \
-             patch("backend.management.router.get_project_manager", return_value=pm):
+        service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             core_papers = _build_paper_list(scope="core")
             project_papers = _build_paper_list(project="proj-y")
 
@@ -265,8 +310,247 @@ class TestIngestionErrorRegressions:
         assert any(p["paper_doi"] == doi for p in project_papers), project_papers
 
     @pytest.mark.anyio
-    async def test_delete_paper_cleanup_failure_does_not_delete_chunks_first(self):
-        """Metadata cleanup failures must not leave chunks deleted but metadata stale."""
+    async def test_move_to_core_failure_after_catalog_append_does_not_leave_stale_core_listing(self, tmp_path):
+        """If project-metadata cleanup fails after catalog append, the core listing should be rolled back too."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.management.projects import ProjectManager
+        from backend.models import CoreScope, IngestionError
+
+        doi = "10.1234/move-core-stale"
+        db = MetadataDB(tmp_path / "metadata.db")
+        log = IngestionLog(db)
+        catalog = PaperCatalog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("proj-y", "")
+        pm.add_paper("proj-y", {
+            "doi": doi,
+            "title": "Existing Project Paper",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["Author A"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi=doi,
+            paper_id="existing-paper",
+            status="success",
+            chunk_count=4,
+            title="Existing Project Paper",
+            filename="existing.pdf",
+        ))
+
+        store = _StateStore([
+            {
+                "paper_id": "existing-paper",
+                "paper_title": "Existing Project Paper",
+                "paper_authors": "Author A, 2024",
+                "paper_year": 2024,
+                "paper_doi": doi,
+                "paper_journal": "J",
+                "projects": ["proj-y"],
+                "chunk_count": 4,
+            }
+        ])
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        with patch.object(pm, "remove_paper_from_all", side_effect=RuntimeError("pm cleanup failed")):
+            result = await service.ingest_and_route(None, CoreScope(), doi=doi)
+
+        assert isinstance(result, IngestionError)
+
+        service = PaperService(store=MagicMock(), log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
+            core_papers = _build_paper_list(scope="core")
+            project_papers = _build_paper_list(project="proj-y")
+
+        assert all(p["paper_doi"] != doi for p in core_papers), core_papers
+        assert any(p["paper_doi"] == doi for p in project_papers), project_papers
+
+    @pytest.mark.anyio
+    async def test_force_reingest_to_project_keeps_new_project_metadata(self, tmp_path):
+        """Force replace into a project should not delete the newly routed project metadata."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.management.projects import ProjectManager
+        from backend.models import ProjectScope, IngestResult
+
+        doi = "10.1234/force-project-visible"
+        pdf = tmp_path / "paper.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        log = IngestionLog(db)
+        catalog = PaperCatalog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("force-proj", "")
+        catalog.append({
+            "doi": doi,
+            "title": "Old Core Paper",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["Old Author"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi=doi,
+            paper_id="old-paper",
+            status="success",
+            chunk_count=1,
+            title="Old Core Paper",
+            filename="old.pdf",
+        ))
+
+        store = _StateStore([
+            {
+                "paper_id": "old-paper",
+                "paper_title": "Old Core Paper",
+                "paper_authors": "Old Author, 2024",
+                "paper_year": 2024,
+                "paper_doi": doi,
+                "paper_journal": "J",
+                "projects": ["__core__"],
+                "chunk_count": 1,
+            }
+        ])
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": doi,
+                     "title": "Replacement Paper",
+                     "authors": ["New Author"],
+                     "year": 2025,
+                     "journal": "J2",
+                 },
+             ):
+            result = await service.ingest_and_route(pdf, ProjectScope("force-proj"), doi=doi, force=True)
+
+        assert isinstance(result, IngestResult)
+
+        assert all(p["doi"] != doi for p in catalog.list_all()), catalog.list_all()
+        assert any(p["doi"] == doi for p in pm.get_papers("force-proj")), pm.get_papers("force-proj")
+
+    @pytest.mark.anyio
+    async def test_force_reingest_into_project_does_not_remove_new_project_metadata(self, tmp_path):
+        """Force cleanup must not delete the replacement project's metadata by DOI."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.management.projects import ProjectManager
+        from backend.models import ProjectScope, IngestResult
+
+        doi = "10.1234/force-project-cleanup"
+        pdf = tmp_path / "paper.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        log = IngestionLog(db)
+        catalog = PaperCatalog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("proj-x", "")
+        catalog.append({
+            "doi": doi,
+            "title": "Old Core Paper",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["Old Author"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi=doi,
+            paper_id="old-paper",
+            status="success",
+            chunk_count=1,
+            title="Old Core Paper",
+            filename="old.pdf",
+        ))
+
+        store = _StateStore([
+            {
+                "paper_id": "old-paper",
+                "paper_title": "Old Core Paper",
+                "paper_authors": "Old Author, 2024",
+                "paper_year": 2024,
+                "paper_doi": doi,
+                "paper_journal": "J",
+                "projects": ["__core__"],
+                "chunk_count": 1,
+            }
+        ])
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": doi,
+                     "title": "Replacement Paper",
+                     "authors": ["New Author"],
+                     "year": 2025,
+                     "journal": "J2",
+                 },
+             ):
+            result = await service.ingest_and_route(pdf, ProjectScope("proj-x"), doi=doi, force=True)
+
+        assert isinstance(result, IngestResult)
+        assert all(p["doi"] != doi for p in catalog.list_all()), catalog.list_all()
+        assert any(p["doi"] == doi for p in pm.get_papers("proj-x")), pm.get_papers("proj-x")
+
+    @pytest.mark.anyio
+    async def test_move_to_core_failure_after_catalog_append_removes_stale_core_entry(self, tmp_path):
+        """Rollback for move-to-core must remove a core catalog row appended before failure."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.management.projects import ProjectManager
+        from backend.models import CoreScope, IngestionError
+
+        doi = "10.1234/move-core-rollback"
+        db = MetadataDB(tmp_path / "metadata.db")
+        log = IngestionLog(db)
+        catalog = PaperCatalog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("proj-y", "")
+        pm.add_paper("proj-y", {
+            "doi": doi,
+            "title": "Existing Project Paper",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["Author A"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi=doi,
+            paper_id="existing-paper",
+            status="success",
+            chunk_count=4,
+            title="Existing Project Paper",
+            filename="existing.pdf",
+        ))
+
+        store = _StateStore([
+            {
+                "paper_id": "existing-paper",
+                "paper_title": "Existing Project Paper",
+                "paper_authors": "Author A, 2024",
+                "paper_year": 2024,
+                "paper_doi": doi,
+                "paper_journal": "J",
+                "projects": ["proj-y"],
+                "chunk_count": 4,
+            }
+        ])
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        with patch.object(pm, "remove_paper_from_all", side_effect=RuntimeError("pm cleanup failed")):
+            result = await service.ingest_and_route(None, CoreScope(), doi=doi)
+
+        assert isinstance(result, IngestionError)
+        assert all(p["doi"] != doi for p in catalog.list_all()), catalog.list_all()
+        assert any(p["doi"] == doi for p in pm.get_papers("proj-y")), pm.get_papers("proj-y")
+
+    @pytest.mark.anyio
+    async def test_delete_paper_metadata_failure_still_deletes_chunks_and_reports_warning(self):
+        """Chunks are deleted first; metadata cleanup failure is reported as a warning."""
         store = MagicMock()
         store.list_papers.return_value = [
             {"paper_id": "p1", "paper_doi": "10.1234/deletefail"},
@@ -282,19 +566,86 @@ class TestIngestionErrorRegressions:
         log = MagicMock()
         log.delete.side_effect = RuntimeError("log delete failed")
 
-        with patch("backend.management.router.get_store", return_value=store), \
-             patch("backend.management.router.get_ingestion_log", return_value=log), \
-             patch("backend.management.router.get_project_manager", return_value=MagicMock()), \
-             patch("backend.management.router.get_catalog", return_value=MagicMock()), \
-             patch("backend.management.router.get_auth_db", return_value=MagicMock()):
+        service = PaperService(store=store, log=log, catalog=MagicMock(), pm=MagicMock(), auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             result = await delete_paper(
                 "p1",
                 project=None,
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
+        # Chunks are deleted first (irreversible)
+        store.delete_paper.assert_called_once_with("p1")
+        assert result["deleted_chunks"] == 1
+        # Metadata failure reported as warning
         assert result.get("warnings"), result
-        store.delete_paper.assert_not_called()
+
+    def test_delete_paper_store_failure_does_not_remove_metadata_first(self):
+        """If chunk deletion fails, metadata should not already be gone."""
+        store = MagicMock()
+        store.list_papers.return_value = [
+            {"paper_id": "p1", "paper_doi": "10.1234/delete-store-fail"},
+        ]
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/delete-store-fail",
+            "projects": ["proj1"],
+            "chunk_count": 1,
+        }
+        store.delete_paper.side_effect = RuntimeError("chroma delete failed")
+
+        log = MagicMock()
+        catalog = MagicMock()
+        pm = MagicMock()
+        auth_db = MagicMock()
+        auth_db.is_project_member.return_value = True
+
+        service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=auth_db)
+
+        with pytest.raises(RuntimeError):
+            service.delete_paper(
+                "p1",
+                project=None,
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        log.delete.assert_not_called()
+        catalog.remove.assert_not_called()
+        pm.remove_paper_from_all.assert_not_called()
+
+    def test_shared_scoped_delete_rolls_back_store_mutation_when_project_metadata_delete_fails(self):
+        """Scoped delete for shared papers must not drop store access before metadata removal succeeds."""
+        store = _StateStore([
+            {
+                "paper_id": "p1",
+                "paper_title": "Shared Paper",
+                "paper_authors": "Author A, 2024",
+                "paper_year": 2024,
+                "paper_doi": "10.1234/shared-delete-fail",
+                "paper_journal": "J",
+                "projects": ["proj1", "proj2"],
+                "chunk_count": 1,
+            }
+        ])
+        store.list_papers = lambda: [  # type: ignore[method-assign]
+            {"paper_id": "p1", "paper_doi": "10.1234/shared-delete-fail"},
+        ]
+
+        pm = MagicMock()
+        pm.remove_paper.side_effect = RuntimeError("project metadata delete failed")
+        auth_db = MagicMock()
+        auth_db.is_project_member.return_value = True
+
+        service = PaperService(store=store, log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=auth_db)
+
+        with pytest.raises(RuntimeError):
+            service.delete_paper(
+                "p1",
+                project="proj1",
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert "proj1" in store._papers["p1"]["projects"]
 
     @pytest.mark.anyio
     async def test_add_by_doi_invalid_doi_raises_400(self):

@@ -323,6 +323,7 @@ class TestDeletePaperScopeAware:
     async def test_delete_shared_paper_without_project_returns_409(self, client):
         """Paper in 2 projects, DELETE without ?project= → 409."""
         from unittest.mock import patch, MagicMock
+        from backend.paper_service import PaperService
 
         admin = await _admin_token(client)
 
@@ -336,7 +337,8 @@ class TestDeletePaperScopeAware:
         mock_store.list_papers.return_value = [fake_paper]
         mock_store.find_paper_by_doi.return_value = fake_paper
 
-        with patch("backend.management.router.get_store", return_value=mock_store):
+        service = PaperService(store=mock_store, log=MagicMock(), catalog=MagicMock(), pm=MagicMock(), auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             resp = await client.delete("/papers/shared-paper-1", headers=_auth(admin))
 
         assert resp.status_code == 409
@@ -348,6 +350,7 @@ class TestDeletePaperScopeAware:
     async def test_delete_shared_paper_with_project_removes_from_one(self, client):
         """Paper in 2 projects, DELETE with ?project=X → removes from X only."""
         from unittest.mock import patch, MagicMock
+        from backend.paper_service import PaperService
 
         admin = await _admin_token(client)
 
@@ -364,8 +367,8 @@ class TestDeletePaperScopeAware:
 
         mock_pm = MagicMock()
 
-        with patch("backend.management.router.get_store", return_value=mock_store), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+        service = PaperService(store=mock_store, log=MagicMock(), catalog=MagicMock(), pm=mock_pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             resp = await client.delete(
                 "/papers/shared-paper-2?project=proj-a",
                 headers=_auth(admin),
@@ -383,6 +386,7 @@ class TestDeletePaperScopeAware:
     async def test_delete_single_project_paper_no_param_needed(self, client):
         """Paper in 1 project, DELETE without param → full delete."""
         from unittest.mock import patch, MagicMock
+        from backend.paper_service import PaperService
 
         admin = await _admin_token(client)
 
@@ -401,10 +405,8 @@ class TestDeletePaperScopeAware:
         mock_catalog = MagicMock()
         mock_pm = MagicMock()
 
-        with patch("backend.management.router.get_store", return_value=mock_store), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+        service = PaperService(store=mock_store, log=mock_log, catalog=mock_catalog, pm=mock_pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             resp = await client.delete("/papers/single-paper-1", headers=_auth(admin))
 
         assert resp.status_code == 200
@@ -416,6 +418,7 @@ class TestDeletePaperScopeAware:
     async def test_delete_single_project_paper_with_param_full_delete(self, client):
         """Paper in 1 project, DELETE with ?project= → still full delete (not orphan)."""
         from unittest.mock import patch, MagicMock
+        from backend.paper_service import PaperService
 
         admin = await _admin_token(client)
 
@@ -434,10 +437,8 @@ class TestDeletePaperScopeAware:
         mock_catalog = MagicMock()
         mock_pm = MagicMock()
 
-        with patch("backend.management.router.get_store", return_value=mock_store), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+        service = PaperService(store=mock_store, log=mock_log, catalog=mock_catalog, pm=mock_pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             resp = await client.delete(
                 "/papers/single-paper-2?project=proj-only",
                 headers=_auth(admin),
@@ -455,6 +456,7 @@ class TestDeletePaperScopeAware:
         """Admin deletes core-only paper → full delete."""
         from unittest.mock import patch, MagicMock
         from backend.models import CORE_MARKER
+        from backend.paper_service import PaperService
 
         admin = await _admin_token(client)
 
@@ -473,10 +475,8 @@ class TestDeletePaperScopeAware:
         mock_catalog = MagicMock()
         mock_pm = MagicMock()
 
-        with patch("backend.management.router.get_store", return_value=mock_store), \
-             patch("backend.management.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
-             patch("backend.management.router.get_project_manager", return_value=mock_pm):
+        service = PaperService(store=mock_store, log=mock_log, catalog=mock_catalog, pm=mock_pm, auth_db=MagicMock())
+        with patch("backend.management.router.get_paper_service", return_value=service):
             resp = await client.delete("/papers/core-paper-1", headers=_auth(admin))
 
         assert resp.status_code == 200

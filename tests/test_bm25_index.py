@@ -92,3 +92,18 @@ def test_true_concurrent_saves_can_still_lose_updates(tmp_path):
 
     assert "d1" in alpha
     assert "d2" in delta
+
+
+def test_persisted_delete_by_prefix_removes_ids_from_disk(tmp_path):
+    path = tmp_path / "bm25.json"
+    writer = BM25Index(persist_path=path)
+    writer.add(["p1::chunk0", "p2::chunk0"], ["alpha beta", "gamma delta"])
+
+    deleter = BM25Index(persist_path=path)
+    deleter.delete_by_prefix("p1::")
+
+    reloaded = BM25Index(persist_path=path)
+    ids = {doc_id for doc_id, _score in reloaded.search("alpha gamma", top_k=10)}
+
+    assert "p1::chunk0" not in ids
+    assert "p2::chunk0" in ids
