@@ -25,3 +25,31 @@ def test_delete_by_prefix():
     idx.delete_by_prefix("p1::")
     results = idx.search("a b c", top_k=10)
     assert all(r[0].startswith("p2") for r in results)
+
+
+def test_multiple_instances_see_latest_persisted_updates(tmp_path):
+    path = tmp_path / "bm25.json"
+    worker1 = BM25Index(persist_path=path)
+    worker2 = BM25Index(persist_path=path)
+
+    worker1.add(["d1"], ["alpha beta gamma"])
+
+    results = worker2.search("alpha", top_k=5)
+    assert results
+    assert results[0][0] == "d1"
+
+
+def test_multiple_instances_do_not_overwrite_each_others_updates(tmp_path):
+    path = tmp_path / "bm25.json"
+    worker1 = BM25Index(persist_path=path)
+    worker2 = BM25Index(persist_path=path)
+
+    worker1.add(["d1"], ["alpha beta gamma"])
+    worker2.add(["d2"], ["delta epsilon zeta"])
+
+    reloaded = BM25Index(persist_path=path)
+    alpha = {doc_id for doc_id, _score in reloaded.search("alpha", top_k=10)}
+    delta = {doc_id for doc_id, _score in reloaded.search("delta", top_k=10)}
+
+    assert "d1" in alpha
+    assert "d2" in delta

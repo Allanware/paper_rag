@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+
+from backend.models import SearchResult
+from backend.retrieval.router import QueryRequest, query
+
+
+def _result(*, authors: str, title: str = "Paper", paper_id: str = "p1", score: float = 0.9) -> SearchResult:
+    return SearchResult(
+        text="Supporting evidence",
+        metadata={
+            "paper_id": paper_id,
+            "paper_authors": authors,
+            "paper_title": title,
+            "section_path": "Body",
+        },
+        score=score,
+    )
+
+
+class TestQueryRegressions:
+    @pytest.mark.anyio
+    async def test_query_verifier_failure_falls_back_to_unverified_answer(self):
+        """Citation-verifier outages should not 500 the whole query pipeline."""
+        result = _result(authors="Smith et al., 2022")
+        answer = "Claim [Smith et al., 2022]\n\n## References\n\nSmith et al., 2022. Paper"
+
+        with patch("backend.retrieval.router.retrieve", return_value=[result]), \
+             patch("backend.retrieval.router.generate_answer", return_value=answer), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=(answer, [result])), \
+             patch("backend.retrieval.router.verify_citations", side_effect=RuntimeError("verifier down")):
+            response = await query(
+                QueryRequest(question="test?"),
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert response["answer"].startswith("Claim [Smith et al., 2022]")
+        assert len(response["references"]) == 1
+        assert response["references"][0]["paper_id"] == "p1"
+
+    @pytest.mark.anyio
+    async def test_query_structured_references_normalize_and_vs_ampersand(self):
+        """Structured references should match cited keys even when answer uses 'and' and metadata uses '&'."""
+        result = _result(authors="Smith & Jones, 2022")
+        answer = "Claim [Smith and Jones, 2022]\n\n## References\n\nSmith and Jones, 2022. Paper"
+
+        with patch("backend.retrieval.router.retrieve", return_value=[result]), \
+             patch("backend.retrieval.router.generate_answer", return_value=answer), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=(answer, [result])), \
+             patch("backend.retrieval.router.verify_citations", return_value=answer):
+            response = await query(
+                QueryRequest(question="test?"),
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert len(response["references"]) == 1, response
+        assert response["references"][0]["paper_id"] == "p1"
+        assert response["references"][0]["citation_key"] == "Smith & Jones, 2022"

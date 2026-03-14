@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import os
+
 import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from httpx import AsyncClient, ASGITransport
+
+from backend.auth.database import AuthDB
+from backend.auth.dependencies import get_current_user
+from backend.auth.tokens import create_token
 
 os.environ["JWT_SECRET"] = "test-secret"
 os.environ["ADMIN_USERNAME"] = "admin"
@@ -104,3 +111,21 @@ async def test_delete_project_admin_can(client):
     admin = await _admin_token(client)
     resp = await client.delete("/projects/admin-del", headers=_auth(admin))
     assert resp.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_deleted_user_token_is_rejected(tmp_path):
+    db = AuthDB(tmp_path / "users.db")
+    user = db.create_user("deleted_user", "testpw")
+    token = create_token(
+        user_id=user["id"],
+        username=user["username"],
+        is_admin=False,
+        secret="test-secret",
+    )
+    db.delete_user(user["id"])
+
+    with pytest.raises(HTTPException) as excinfo:
+        await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+
+    assert excinfo.value.status_code == 401

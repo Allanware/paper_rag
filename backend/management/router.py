@@ -315,9 +315,8 @@ async def delete_paper(
             raise HTTPException(status_code=403, detail="Not authorized to delete this paper")
 
     # Remove metadata first (reversible / idempotent), then delete chunks
-    # last (irreversible) so a crash mid-way leaves metadata cleaned up and
-    # chunks still queryable rather than the reverse.
-    cleanup_errors: list[str] = []
+    # last (irreversible).  If any metadata step fails, abort before touching
+    # chunks so the paper remains searchable and the delete can be retried.
     if paper_doi:
         for label, fn in [
             ("ingestion log", lambda: log.delete(paper_doi)),
@@ -328,14 +327,15 @@ async def delete_paper(
             try:
                 fn()
             except Exception as e:
-                logger.error("Paper delete: %s cleanup failed for %s: %s", label, paper_doi, e)
-                cleanup_errors.append(f"{label}: {e}")
+                logger.error("Paper delete aborted: %s cleanup failed for %s: %s", label, paper_doi, e)
+                return {
+                    "paper_id": paper_id,
+                    "deleted_chunks": 0,
+                    "warnings": [f"Delete aborted: {label} cleanup failed ({e}). Paper is still searchable."],
+                }
 
     count = store.delete_paper(paper_id)
-    result: dict = {"paper_id": paper_id, "deleted_chunks": count}
-    if cleanup_errors:
-        result["warnings"] = cleanup_errors
-    return result
+    return {"paper_id": paper_id, "deleted_chunks": count}
 
 
 # -- Member management --

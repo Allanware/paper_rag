@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from backend.auth.database import AuthDB
 
@@ -182,3 +184,17 @@ def test_get_created_projects(db):
     db.add_project_member("proj2", bob["id"], is_creator=True)
     created = db.get_created_projects(alice["id"])
     assert set(created) == {"proj1", "proj3"}
+
+
+def test_create_invite_code_retries_collision(db):
+    admin = db.create_user("admin", "pw")
+
+    choices = iter("A" * 16 + "B" * 32)
+
+    with patch("backend.auth.database.secrets.choice", side_effect=lambda alphabet: next(choices)):
+        first = db.create_invite_code(admin["id"])
+        second = db.create_invite_code(admin["id"])
+
+    assert first["code"] == "AAAAAAAA"
+    assert second["code"] == "BBBBBBBB"
+    assert second["code"] != first["code"]

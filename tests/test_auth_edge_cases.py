@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import os
 import time
+from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from httpx import AsyncClient, ASGITransport
 
 os.environ["JWT_SECRET"] = "test-secret"
@@ -17,9 +20,11 @@ os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "adminpw"
 
 from backend.auth.database import AuthDB
+from backend.auth.dependencies import get_current_user
 from backend.auth.tokens import create_token, decode_token
 from backend.config import settings
 from backend.main import app
+from backend.retrieval.router import QueryRequest, query
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +131,25 @@ class TestTokenEdgeCases:
         payload = decode_token(token, secret="s")
         assert isinstance(payload["sub"], int)
         assert payload["sub"] == 42
+
+    @pytest.mark.anyio
+    async def test_deleted_user_token_rejected(self, tmp_path):
+        """A token for a deleted user must no longer authenticate."""
+        db = AuthDB(tmp_path / "deleted-user.db")
+        user = db.create_user("deleted_user", "pw")
+        token = create_token(
+            user_id=user["id"],
+            username=user["username"],
+            is_admin=False,
+            secret="test-secret",
+        )
+        db.delete_user(user["id"])
+
+        with patch("backend.auth.dependencies.get_auth_db", return_value=db, create=True):
+            with pytest.raises(HTTPException) as excinfo:
+                await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+
+        assert excinfo.value.status_code == 401
 
 
 # ===========================================================================
@@ -450,6 +474,45 @@ class TestProjectAccessEdges:
         await client.post("/projects", json={"name": "pnm_proj"}, headers=_auth(owner))
         resp = await client.get("/papers?project=pnm_proj", headers=_auth(outsider))
         assert resp.status_code == 403
+
+    @pytest.mark.anyio
+    async def test_query_nonexistent_project_admin_404(self, tmp_path):
+        """Admin querying a mistyped project name should get 404, not a normal response."""
+        db = AuthDB(tmp_path / "query-admin.db")
+        admin = db.create_user("admin", "pw")
+        db.seed_admin("admin", "pw")
+
+        with patch("backend.retrieval.router.get_auth_db", return_value=db), \
+             patch("backend.retrieval.router.retrieve", return_value=[]), \
+             patch("backend.retrieval.router.generate_answer", return_value="x"), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=("x", [])), \
+             patch("backend.retrieval.router.verify_citations", return_value="x"):
+            with pytest.raises(HTTPException) as excinfo:
+                await query(
+                    QueryRequest(question="test?", project="ghost"),
+                    user={"sub": admin["id"], "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code == 404
+
+    @pytest.mark.anyio
+    async def test_query_nonexistent_project_member_404(self, tmp_path):
+        """Non-admins should also get 404 for a nonexistent project, before membership logic."""
+        db = AuthDB(tmp_path / "query-member.db")
+        member = db.create_user("ghost_query_user", "pw")
+
+        with patch("backend.retrieval.router.get_auth_db", return_value=db), \
+             patch("backend.retrieval.router.retrieve", return_value=[]), \
+             patch("backend.retrieval.router.generate_answer", return_value="x"), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=("x", [])), \
+             patch("backend.retrieval.router.verify_citations", return_value="x"):
+            with pytest.raises(HTTPException) as excinfo:
+                await query(
+                    QueryRequest(question="test?", project="ghost"),
+                    user={"sub": member["id"], "username": "ghost_query_user", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code == 404
 
 
 # ===========================================================================

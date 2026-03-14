@@ -75,6 +75,31 @@ def _route_paper(result: dict, *, project: str | None, core: bool) -> None:
         get_project_manager().add_paper(project, entry)
 
 
+def _rollback_ingest(result: dict, doi: str | None, route_error: Exception) -> None:
+    """Roll back a successful ingest when metadata routing fails.
+
+    Deletes the newly stored chunks and removes the success log record so the
+    paper can be retried cleanly.
+    """
+    paper_id = result.get("paper_id")
+    store = get_store()
+    log = get_ingestion_log()
+    if paper_id:
+        try:
+            store.delete_paper(paper_id)
+        except Exception as rb_err:
+            logger.error("Rollback delete_paper(%s) also failed: %s", paper_id, rb_err)
+    if doi:
+        try:
+            log.delete(doi)
+        except Exception as rb_err:
+            logger.error("Rollback log.delete(%s) also failed: %s", doi, rb_err)
+    result["paper_id"] = None
+    result["chunks"] = 0
+    result["error"] = f"Metadata routing failed: {route_error}"
+    result.setdefault("warnings", []).append(f"Metadata routing failed, paper rolled back: {route_error}")
+
+
 async def _ingest_pdf(
     pdf_path: Path | None, project: str | None = None, doi: str | None = None, force: bool = False,
 ) -> dict:
@@ -470,16 +495,16 @@ async def upload_pdf(
         try:
             _route_paper(result, project=project, core=core)
         except Exception as e:
-            logger.error("Metadata routing failed for upload: %s", e)
-            result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
+            logger.error("Metadata routing failed for upload: %s — rolling back", e)
+            _rollback_ingest(result, result.get("doi"), e)
         if dest.exists():
             dest.unlink()
     else:
         try:
             _route_paper(result, project=project, core=core)
         except Exception as e:
-            logger.error("Metadata routing failed for upload: %s", e)
-            result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
+            logger.error("Metadata routing failed for upload: %s — rolling back", e)
+            _rollback_ingest(result, result.get("doi"), e)
         # Rename PDF to DOI-based filename for consistency
         doi = result.get("doi")
         if doi and dest.exists():
@@ -522,8 +547,8 @@ async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
     try:
         _route_paper(result, project=project, core=core)
     except Exception as e:
-        logger.error("Metadata routing failed for DOI %s: %s", doi, e)
-        result.setdefault("warnings", []).append(f"Paper ingested but metadata routing failed: {e}")
+        logger.error("Metadata routing failed for DOI %s: %s — rolling back", doi, e)
+        _rollback_ingest(result, doi, e)
     return result
 
 
