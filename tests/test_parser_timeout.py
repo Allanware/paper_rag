@@ -1,4 +1,5 @@
 import time
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 from backend.ingestion.parser import ParsedDocument, parse_pdf
@@ -48,6 +49,27 @@ def test_parse_timeout_returns_promptly(tmp_path):
     assert result.error is not None
     assert "timed out" in result.error
     assert elapsed < 0.5, f"parse_pdf took {elapsed:.3f}s despite a 0.05s timeout"
+
+
+def test_parse_timeout_stops_background_work(tmp_path):
+    """Timed-out parses must not keep consuming resources after returning."""
+    pdf = tmp_path / "test.pdf"
+    pdf.write_bytes(b"%PDF-" + b"x" * 1000)
+    finished = Event()
+
+    def slow_convert(*args, **kwargs):
+        time.sleep(0.3)
+        finished.set()
+        return MagicMock()
+
+    with patch("backend.ingestion.parser.DocumentConverter") as mock_cls:
+        mock_cls.return_value.convert = slow_convert
+        result = parse_pdf(pdf, timeout=0.05)
+        time.sleep(0.4)
+
+    assert result.error is not None
+    assert "timed out" in result.error
+    assert not finished.is_set(), "convert() continued running after parse_pdf timed out"
 
 
 def test_parse_memory_error(tmp_path):

@@ -70,11 +70,33 @@ MAX_CONTENT_LENGTH = 105 * 1024 * 1024  # 100 MB + overhead
 @app.middleware("http")
 async def reject_oversized_requests(request: Request, call_next) -> Response:
     content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > MAX_CONTENT_LENGTH:
-        return JSONResponse(
-            status_code=413,
-            content={"detail": "Request body too large."},
-        )
+    if content_length:
+        try:
+            length = int(content_length)
+        except (ValueError, OverflowError):
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Invalid Content-Length header."},
+            )
+        if length > MAX_CONTENT_LENGTH:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Request body too large."},
+            )
+    elif request.method in ("POST", "PUT", "PATCH"):
+        # No Content-Length header (chunked transfer or missing).
+        # Read the body with a size cap so oversized payloads are rejected
+        # before they reach route handlers.
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > MAX_CONTENT_LENGTH:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "Request body too large."},
+                )
+        # Stash the buffered body so downstream handlers can read it.
+        request._body = bytes(body)
     return await call_next(request)
 
 

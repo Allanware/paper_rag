@@ -11,8 +11,12 @@ from backend.ingestion.parser import ParsedDocument
 from backend.ingestion.router import add_by_doi
 from backend.management.router import (
     AddMemberRequest,
+    CreateProjectRequest,
     TransferCreatorRequest,
     add_member,
+    create_project,
+    delete_project,
+    list_papers,
     list_members,
     remove_member,
     transfer_creator,
@@ -28,6 +32,29 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
 
 
 class TestProjectRegressions:
+    @pytest.mark.anyio
+    async def test_create_project_rolls_back_if_creator_membership_insert_fails(self, tmp_path):
+        """Project creation must not leave an orphaned project on partial failure."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        creator = db.create_user("creator", "secretpw")
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch.object(db, "add_project_member", side_effect=RuntimeError("db blew up")):
+            with pytest.raises(Exception):
+                await create_project(
+                    CreateProjectRequest(name="orphan", description="test"),
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert pm.get("orphan") is None
+        assert db.list_project_members("orphan") == []
+
     @pytest.mark.anyio
     async def test_creator_cannot_transfer_project_to_self(self, tmp_path):
         """Self-transfer must be rejected so the project cannot end up creatorless."""
@@ -145,3 +172,80 @@ class TestProjectRegressions:
 
         assert excinfo.value.status_code == 404
         assert "project" in excinfo.value.detail.lower()
+
+    @pytest.mark.anyio
+    async def test_delete_project_rejects_nonexistent_project(self, tmp_path):
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        admin = db.create_user("admin", "secretpw")
+        db.seed_admin("admin", "secretpw")
+        mock_pm = MagicMock()
+        mock_pm.get.return_value = None
+        mock_store = MagicMock()
+        mock_log = MagicMock()
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
+             patch("backend.management.router.get_store", return_value=mock_store), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+            with pytest.raises(HTTPException) as excinfo:
+                await delete_project(
+                    "ghost",
+                    user={"sub": admin["id"], "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code == 404
+        assert "project" in excinfo.value.detail.lower()
+        mock_store.assert_not_called()
+        mock_log.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_list_papers_rejects_nonexistent_project_for_admin(self, tmp_path):
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        admin = db.create_user("admin", "secretpw")
+        db.seed_admin("admin", "secretpw")
+        mock_pm = MagicMock()
+        mock_pm.get.return_value = None
+        mock_catalog = MagicMock()
+        mock_log = MagicMock()
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
+             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+            with pytest.raises(HTTPException) as excinfo:
+                await list_papers(
+                    project="ghost",
+                    user={"sub": admin["id"], "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code == 404
+        assert "project" in excinfo.value.detail.lower()
+        mock_catalog.assert_not_called()
+        mock_log.assert_not_called()
+
+    @pytest.mark.anyio
+    async def test_list_papers_rejects_nonexistent_project_before_membership_check(self, tmp_path):
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        user = db.create_user("member", "secretpw")
+        mock_pm = MagicMock()
+        mock_pm.get.return_value = None
+        mock_catalog = MagicMock()
+        mock_log = MagicMock()
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=mock_pm), \
+             patch("backend.management.router.get_catalog", return_value=mock_catalog), \
+             patch("backend.management.router.get_ingestion_log", return_value=mock_log):
+            with pytest.raises(HTTPException) as excinfo:
+                await list_papers(
+                    project="ghost",
+                    user={"sub": user["id"], "username": "member", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code == 404
+        assert "project" in excinfo.value.detail.lower()
+        mock_catalog.assert_not_called()
+        mock_log.assert_not_called()

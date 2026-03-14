@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import gc
 import logging
+import multiprocessing
 import re
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -71,56 +71,8 @@ def _build_section_path(headings: list[str]) -> str:
     return " > ".join(headings) if headings else "Body"
 
 
-def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
-    """Parse a PDF using Docling, extracting structured sections, tables, and figures."""
-    if timeout is None:
-        import backend.config
-        timeout = backend.config.settings.parse_timeout
-
-    pipeline_options = PdfPipelineOptions()
-    pipeline_options.do_table_structure = True
-    pipeline_options.table_structure_options = TableStructureOptions(
-        do_cell_matching=True,
-        mode=TableFormerMode.ACCURATE,
-    )
-    pipeline_options.accelerator_options = AcceleratorOptions(
-        device=AcceleratorDevice.CPU,
-    )
-
-    converter = None
-    executor = None
-    try:
-        converter = DocumentConverter(
-            format_options={
-                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
-            }
-        )
-
-        executor = ThreadPoolExecutor(max_workers=1)
-        future = executor.submit(converter.convert, str(pdf_path), raises_on_error=False)
-        result = future.result(timeout=timeout)
-    except FuturesTimeoutError:
-        logger.error("PDF parsing timed out after %ds: %s", timeout, pdf_path.name)
-        future.cancel()
-        return ParsedDocument(title="Untitled", error=f"Parsing timed out after {timeout}s")
-    except MemoryError:
-        logger.error("PDF parsing ran out of memory: %s", pdf_path.name)
-        return ParsedDocument(title="Untitled", error="Out of memory during parsing")
-    except Exception as e:
-        logger.error("PDF parsing failed for %s: %s", pdf_path.name, e)
-        return ParsedDocument(title="Untitled", error=str(e))
-    finally:
-        if executor is not None:
-            executor.shutdown(wait=False)
-        del converter
-        gc.collect()
-        try:
-            import torch
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
-
+def _extract_document_content(result) -> ParsedDocument:
+    """Extract structured content from a Docling ConversionResult."""
     doc = result.document
 
     # Extract title: Docling uses 'name' on DoclingDocument
@@ -162,7 +114,7 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
                     "chunk_type": "table",
                 })
             except Exception:
-                logger.warning("Failed to export table, skipping.")
+                pass  # skip tables that fail to export
 
     # Extract figure captions from pictures
     if hasattr(doc, "pictures"):
@@ -208,3 +160,84 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         metadata["doi"] = doi
 
     return ParsedDocument(title=title or "Untitled", sections=sections, metadata=metadata)
+
+
+def _parse_worker(pdf_path_str: str, pipeline_options: PdfPipelineOptions, queue: multiprocessing.Queue) -> None:
+    """Full PDF parse in a child process.
+
+    Converts the PDF and extracts all structured content, then puts a
+    picklable ParsedDocument on the queue.  Runs in a separate process
+    so the parent can kill it on timeout, reclaiming all memory.
+    """
+    converter = None
+    try:
+        converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+            }
+        )
+        result = converter.convert(pdf_path_str, raises_on_error=False)
+        parsed = _extract_document_content(result)
+        queue.put(("ok", parsed))
+    except MemoryError:
+        queue.put(("memory_error", None))
+    except Exception as e:
+        queue.put(("error", str(e)))
+    finally:
+        del converter
+        gc.collect()
+
+
+def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
+    """Parse a PDF using Docling, extracting structured sections, tables, and figures.
+
+    Runs the conversion in a child process so it can be killed on timeout,
+    preventing timed-out parses from accumulating CPU/memory pressure.
+    """
+    if timeout is None:
+        import backend.config
+        timeout = backend.config.settings.parse_timeout
+
+    pipeline_options = PdfPipelineOptions()
+    pipeline_options.do_table_structure = True
+    pipeline_options.table_structure_options = TableStructureOptions(
+        do_cell_matching=True,
+        mode=TableFormerMode.ACCURATE,
+    )
+    pipeline_options.accelerator_options = AcceleratorOptions(
+        device=AcceleratorDevice.CPU,
+    )
+
+    queue: multiprocessing.Queue = multiprocessing.Queue()
+    proc = multiprocessing.Process(
+        target=_parse_worker,
+        args=(str(pdf_path), pipeline_options, queue),
+        daemon=True,
+    )
+    proc.start()
+    proc.join(timeout=timeout)
+
+    if proc.is_alive():
+        logger.error("PDF parsing timed out after %ds: %s — killing worker", timeout, pdf_path.name)
+        proc.kill()
+        proc.join(timeout=5)
+        return ParsedDocument(title="Untitled", error=f"Parsing timed out after {timeout}s")
+
+    if proc.exitcode != 0 and queue.empty():
+        logger.error("PDF parsing worker crashed (exit code %s): %s", proc.exitcode, pdf_path.name)
+        return ParsedDocument(title="Untitled", error=f"Parser process crashed (exit code {proc.exitcode})")
+
+    try:
+        status, payload = queue.get_nowait()
+    except Exception:
+        logger.error("PDF parsing worker produced no result: %s", pdf_path.name)
+        return ParsedDocument(title="Untitled", error="Parser process produced no output")
+
+    if status == "memory_error":
+        logger.error("PDF parsing ran out of memory: %s", pdf_path.name)
+        return ParsedDocument(title="Untitled", error="Out of memory during parsing")
+    if status == "error":
+        logger.error("PDF parsing failed for %s: %s", pdf_path.name, payload)
+        return ParsedDocument(title="Untitled", error=payload)
+
+    return payload

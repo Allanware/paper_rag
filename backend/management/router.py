@@ -146,7 +146,11 @@ async def create_project(req: CreateProjectRequest, user: dict = Depends(get_cur
     except ValueError:
         raise HTTPException(status_code=409, detail=f"Project '{req.name}' already exists")
     db = get_auth_db()
-    db.add_project_member(req.name, user["sub"], is_creator=True)
+    try:
+        db.add_project_member(req.name, user["sub"], is_creator=True)
+    except Exception:
+        pm.delete(req.name)
+        raise
     return result
 
 
@@ -188,6 +192,7 @@ def cleanup_project_papers(name: str) -> int:
 
 @router.delete("/projects/{name}")
 async def delete_project(name: str, user: dict = Depends(get_current_user)):
+    _require_project_exists(name)
     db = get_auth_db()
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
@@ -214,8 +219,9 @@ async def list_papers(
     # Core scope -- anyone logged in can see
     if scope == "core":
         return _build_paper_list(scope="core")
-    # Project scope requires membership
+    # Project scope requires existence + membership
     if project is not None:
+        _require_project_exists(project)
         if not user.get("is_admin") and not db.is_project_member(project, user["sub"]):
             raise HTTPException(status_code=403, detail="Not a member of this project")
         return _build_paper_list(project=project)
