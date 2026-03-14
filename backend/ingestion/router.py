@@ -350,7 +350,6 @@ async def _ingest_pdf(
 
     # --- Step 7: If force re-ingest, clean up the old paper now that
     # the replacement is safely stored. ---
-    force_cleanup_failed = False
     if force_old_paper_id:
         try:
             store.delete_paper(force_old_paper_id)
@@ -358,9 +357,20 @@ async def _ingest_pdf(
             get_project_manager().remove_paper_from_all(doi)
             logger.info("Force re-ingest: removed old paper %s (DOI: %s)", force_old_paper_id, doi)
         except Exception as e:
-            force_cleanup_failed = True
-            logger.error("Force re-ingest cleanup failed for %s (old paper %s may need manual removal): %s", doi, force_old_paper_id, e)
-            warnings.append(f"Replacement ingested but old paper cleanup failed: {e}")
+            # Cleanup failed — old and new chunks both exist.  Roll back the
+            # new chunks so the store stays consistent with the old log record.
+            logger.error("Force re-ingest cleanup failed for %s: %s — rolling back new paper %s", doi, e, paper_id)
+            try:
+                store.delete_paper(paper_id)
+            except Exception as rb_err:
+                logger.error("Rollback of new paper %s also failed: %s", paper_id, rb_err)
+            return {
+                "paper_id": None,
+                "title": paper.title,
+                "chunks": 0,
+                "error": f"Force re-ingest failed: could not remove old paper ({e}). No changes were made.",
+                "warnings": warnings,
+            }
         finally:
             log.force_release(doi)
 

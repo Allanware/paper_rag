@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from starlette.datastructures import UploadFile
 
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, reset
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import _ingest_pdf, add_by_doi
+from backend.ingestion.router import _ingest_pdf, add_by_doi, upload_pdf
 from backend.management.router import _build_paper_list
 from backend.models import CORE_MARKER, IngestionRecord
 
@@ -230,3 +232,231 @@ class TestForceReingestSecurity:
 
         core_papers = _build_paper_list(scope="core")
         assert all(p["paper_doi"] != doi for p in core_papers), core_papers
+
+    @pytest.mark.anyio
+    async def test_force_cleanup_failure_still_releases_force_lock(self, tmp_path):
+        """Cleanup failures after a successful force replace must not wedge the DOI lock."""
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.metadata_db import MetadataDB
+
+        pdf = tmp_path / "force-cleanup.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "old-paper-id",
+            "paper_title": "Old Paper",
+            "paper_authors": "Old A",
+            "paper_year": 2024,
+            "paper_doi": "10.1234/cleanup",
+            "paper_journal": "J",
+            "projects": ["proj-a"],
+            "chunk_count": 1,
+        }
+        store.add_chunks.return_value = ["new-paper::chunk0"]
+        store.delete_paper.side_effect = RuntimeError("delete boom")
+
+        with patch("backend.ingestion.router.get_store", return_value=store), \
+             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
+             patch("backend.ingestion.router.get_catalog"), \
+             patch("backend.ingestion.router.get_project_manager"), \
+             patch("backend.ingestion.router.parse_pdf", return_value=_parsed("10.1234/cleanup", "Replacement")), \
+             patch(
+                 "backend.ingestion.router.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": "10.1234/cleanup",
+                     "title": "Replacement",
+                     "authors": ["New A"],
+                     "year": 2025,
+                     "journal": "J2",
+                 },
+             ):
+            result = await _ingest_pdf(pdf, project="proj-a", doi="10.1234/cleanup", force=True)
+
+        # Cleanup failed, so the result must be an error (not a clean success)
+        assert result.get("error"), result
+        # But the force lock must still be released for future attempts
+        assert log.force_claim("10.1234/cleanup") is True
+        log.force_release("10.1234/cleanup")
+
+    @pytest.mark.anyio
+    async def test_add_by_doi_duplicate_or_share_skips_pdf_fetch(self):
+        """Existing DOI handling should return before trying to fetch a PDF."""
+        class FakeDB:
+            def is_project_member(self, project, user_id):
+                return True
+
+        class FakeProjectManager:
+            def get(self, name):
+                return {"name": name}
+
+            def add_paper(self, project, paper):
+                return None
+
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "paper-y",
+            "paper_title": "Existing Paper",
+            "paper_authors": "Existing A",
+            "paper_year": 2024,
+            "paper_doi": "10.1234/existing",
+            "paper_journal": "J",
+            "projects": ["proj-y"],
+            "chunk_count": 2,
+        }
+        store.add_project_to_paper.return_value = 2
+
+        mock_log = MagicMock()
+        mock_log.get_by_doi.return_value = {"status": "success"}
+
+        with patch("backend.ingestion.router.get_auth_db", return_value=FakeDB()), \
+             patch("backend.ingestion.router.get_project_manager", return_value=FakeProjectManager()), \
+             patch("backend.ingestion.router.get_store", return_value=store), \
+             patch("backend.ingestion.router.get_ingestion_log", return_value=mock_log), \
+             patch(
+                 "backend.ingestion.router.fetch_pdf_for_doi",
+                 new_callable=AsyncMock,
+                 side_effect=AssertionError("fetch should not run"),
+             ):
+            result = await add_by_doi(
+                {"doi": "10.1234/existing", "project": "proj-x"},
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert result.get("shared") is True
+        assert result["paper_id"] == "paper-y"
+        store.add_project_to_paper.assert_called_once_with("paper-y", "proj-x")
+
+    @pytest.mark.anyio
+    async def test_add_by_doi_rejects_core_and_project_together(self):
+        with pytest.raises(HTTPException) as excinfo:
+            await add_by_doi(
+                {"doi": "10.1234/mixed", "project": "proj", "core": True},
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert excinfo.value.status_code == 400
+        assert "both core=true and project" in excinfo.value.detail
+
+    @pytest.mark.anyio
+    async def test_upload_pdf_rejects_core_and_project_together(self):
+        file = UploadFile(filename="mixed.pdf", file=BytesIO(b"%PDF-fake"))
+
+        with pytest.raises(HTTPException) as excinfo:
+            await upload_pdf(
+                file=file,
+                project="proj",
+                core=True,
+                force=False,
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert excinfo.value.status_code == 400
+        assert "both core=true and project" in excinfo.value.detail
+
+    @pytest.mark.anyio
+    async def test_admin_unspecified_doi_ingest_routes_into_visible_core_catalog(self, tmp_path):
+        """Admin ingest without project/core should produce a visible core-library entry."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        doi = "10.1234/admin-default"
+        pdf = tmp_path / "admin-default.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        catalog = PaperCatalog(db)
+        log = IngestionLog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = None
+        store.add_chunks.return_value = ["chunk-1"]
+
+        with patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
+             patch("backend.ingestion.router.get_store", return_value=store), \
+             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
+             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
+             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Admin Default")), \
+             patch(
+                 "backend.ingestion.router.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": doi,
+                     "title": "Admin Default",
+                     "authors": ["Admin A"],
+                     "year": 2025,
+                     "journal": "J",
+                 },
+             ):
+            result = await add_by_doi(
+                {"doi": doi},
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert result["doi"] == doi
+        assert any(p["doi"] == doi for p in catalog.list_all()), catalog.list_all()
+
+    @pytest.mark.anyio
+    async def test_force_cleanup_failure_does_not_report_success_or_replace_log_record(self, tmp_path):
+        """Cleanup failures should not surface as a clean successful replacement."""
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.metadata_db import MetadataDB
+
+        doi = "10.1234/cleanup-failure"
+        pdf = tmp_path / "cleanup-failure.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
+        log.record(IngestionRecord(
+            doi=doi,
+            paper_id="old-paper-id",
+            status="success",
+            chunk_count=1,
+            title="Old Paper",
+            filename="old.pdf",
+        ))
+
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "old-paper-id",
+            "paper_title": "Old Paper",
+            "paper_authors": "Old A",
+            "paper_year": 2024,
+            "paper_doi": doi,
+            "paper_journal": "J",
+            "projects": [CORE_MARKER],
+            "chunk_count": 1,
+        }
+        store.add_chunks.return_value = ["new-paper::chunk0"]
+        store.delete_paper.side_effect = RuntimeError("delete boom")
+
+        with patch("backend.ingestion.router.get_store", return_value=store), \
+             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
+             patch("backend.ingestion.router.get_catalog"), \
+             patch("backend.ingestion.router.get_project_manager"), \
+             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
+             patch(
+                 "backend.ingestion.router.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": doi,
+                     "title": "Replacement Paper",
+                     "authors": ["New A"],
+                     "year": 2025,
+                     "journal": "J2",
+                 },
+             ):
+            result = await _ingest_pdf(pdf, doi=doi, force=True)
+
+        final_record = log.get_by_doi(doi)
+        assert result.get("error"), result
+        assert final_record is not None
+        assert final_record["paper_id"] == "old-paper-id"
+        assert final_record["status"] == "success"
