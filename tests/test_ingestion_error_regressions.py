@@ -13,6 +13,7 @@ from backend.ingestion.router import add_by_doi, upload_pdf
 from backend.models import IngestionRecord
 from backend.management.router import _build_paper_list, delete_paper
 from backend.metadata_db import MetadataDB
+from backend.paper_service import PaperService
 
 
 def _parsed(doi: str, title: str) -> ParsedDocument:
@@ -91,10 +92,10 @@ class TestIngestionErrorRegressions:
 
         with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
              patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Paper")), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Paper")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": doi,
@@ -167,10 +168,10 @@ class TestIngestionErrorRegressions:
              patch("backend.ingestion.router.get_store", return_value=store), \
              patch("backend.ingestion.router.get_catalog", return_value=catalog), \
              patch("backend.ingestion.router.get_project_manager", return_value=pm), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": doi,
@@ -307,6 +308,8 @@ class TestIngestionErrorRegressions:
     @pytest.mark.anyio
     async def test_upload_route_failure_does_not_leave_doi_pdf_behind(self, tmp_path):
         """A metadata-routing rollback for uploads must clean up the uploaded PDF artifact."""
+        from backend.models import IngestionError as IngError
+
         class TinyUpload:
             def __init__(self):
                 self.filename = "paper.pdf"
@@ -324,26 +327,28 @@ class TestIngestionErrorRegressions:
 
         store = MagicMock()
         log = MagicMock()
+        catalog = MagicMock()
+        pm = MagicMock()
+
+        async def fake_ingest_and_route(pdf_path, scope, **kwargs):
+            return IngError(
+                paper_id=None,
+                title="Paper",
+                doi=doi,
+                error="Metadata routing failed: catalog write failed",
+                warnings=["Metadata routing failed, paper rolled back: catalog write failed"],
+            )
 
         with patch.object(backend.config.settings, "data_dir", tmp_path), \
              patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
              patch("backend.ingestion.router.get_store", return_value=store), \
              patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch(
-                 "backend.ingestion.router._ingest_pdf",
-                 new_callable=AsyncMock,
-                 return_value={
-                     "paper_id": "new-paper",
-                     "doi": doi,
-                     "title": "Paper",
-                     "authors": ["Author A"],
-                     "year": 2025,
-                     "journal": "J",
-                     "chunks": 1,
-                     "warnings": [],
-                 },
-             ), \
-             patch("backend.ingestion.router._route_paper", side_effect=RuntimeError("catalog write failed")):
+             patch("backend.ingestion.router.get_catalog", return_value=catalog), \
+             patch("backend.ingestion.router.get_project_manager", return_value=pm), \
+             patch.object(
+                 PaperService, "ingest_and_route",
+                 side_effect=fake_ingest_and_route,
+             ):
             result = await upload_pdf(
                 file=upload,
                 project=None,

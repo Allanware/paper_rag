@@ -10,9 +10,10 @@ from starlette.datastructures import UploadFile
 
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, reset
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import _ingest_pdf, add_by_doi, upload_pdf
+from backend.ingestion.router import add_by_doi, upload_pdf
 from backend.management.router import _build_paper_list
-from backend.models import CORE_MARKER, IngestionRecord
+from backend.models import CORE_MARKER, IngestResult, DuplicateResult, IngestionRecord
+from backend.paper_service import PaperService
 
 
 def _parsed(doi: str, title: str) -> ParsedDocument:
@@ -95,33 +96,37 @@ class TestForceReingestSecurity:
         ))
         parsed = _parsed("10.1234/race", "Replacement Paper")
 
-        with patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_catalog", return_value=FakeCatalog()), \
-             patch("backend.ingestion.router.get_project_manager", return_value=FakeProjectManager()), \
-             patch("backend.ingestion.router.parse_pdf", return_value=parsed), \
-             patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve):
+        from backend.models import CoreScope
+        service = PaperService(
+            store=store, log=log, catalog=FakeCatalog(),
+            pm=FakeProjectManager(), auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=parsed), \
+             patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve):
             # First call grabs the force lock and blocks in resolve_doi
-            first_task = asyncio.create_task(_ingest_pdf(pdf, doi="10.1234/race", force=True))
+            first_task = asyncio.create_task(
+                service.ingest_pdf(pdf, CoreScope(), doi="10.1234/race", force=True)
+            )
             await first_started.wait()
 
             # Second call should be blocked by the force lock
-            second_result = await _ingest_pdf(pdf, doi="10.1234/race", force=True)
+            second_result = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/race", force=True)
 
             # Let first finish
             allow_first_to_finish.set()
             first_result = await first_task
 
-        successes = [r for r in (first_result, second_result) if not r.get("duplicate") and not r.get("error")]
-        duplicates = [r for r in (first_result, second_result) if r.get("duplicate")]
+        results = [first_result, second_result]
+        successes = [r for r in results if isinstance(r, IngestResult)]
+        duplicates = [r for r in results if isinstance(r, DuplicateResult)]
 
         assert len(successes) == 1, (first_result, second_result)
         assert len(duplicates) == 1, (first_result, second_result)
-        assert "already being re-ingested" in duplicates[0]["message"]
+        assert "already being re-ingested" in duplicates[0].message
         assert len(store.added) == 1
-        # Force cleanup is deferred to the caller (add_by_doi/upload_pdf);
-        # _ingest_pdf returns _force_old_paper_id for the caller to handle.
-        assert successes[0].get("_force_old_paper_id") == "old-paper-id"
+        # Force cleanup metadata is attached for the caller to handle
+        assert getattr(successes[0], "_force_old_paper_id", None) == "old-paper-id"
 
     @pytest.mark.anyio
     async def test_non_admin_cannot_force_replace_existing_doi(self, tmp_path):
@@ -150,10 +155,12 @@ class TestForceReingestSecurity:
         with patch("backend.ingestion.router.get_auth_db", return_value=mock_db), \
              patch("backend.ingestion.router.get_store", return_value=mock_store), \
              patch("backend.ingestion.router.get_ingestion_log", return_value=mock_log), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed("10.1234/force", "Replacement")), \
+             patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
+             patch("backend.ingestion.router.get_project_manager", return_value=MagicMock()), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/force", "Replacement")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": "10.1234/force",
@@ -212,10 +219,10 @@ class TestForceReingestSecurity:
         }
 
         with patch("backend.ingestion.router.get_store", return_value=mock_store), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "New Project Copy")), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "New Project Copy")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": doi,
@@ -240,6 +247,7 @@ class TestForceReingestSecurity:
         """Cleanup failures after a successful force replace must not wedge the DOI lock."""
         from backend.ingestion.ingestion_log import IngestionLog
         from backend.metadata_db import MetadataDB
+        from backend.models import CoreScope
 
         pdf = tmp_path / "force-cleanup.pdf"
         pdf.write_bytes(b"%PDF-fake")
@@ -259,13 +267,14 @@ class TestForceReingestSecurity:
         store.add_chunks.return_value = ["new-paper::chunk0"]
         store.delete_paper.side_effect = RuntimeError("delete boom")
 
-        with patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_catalog"), \
-             patch("backend.ingestion.router.get_project_manager"), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed("10.1234/cleanup", "Replacement")), \
+        service = PaperService(
+            store=store, log=log, catalog=MagicMock(),
+            pm=MagicMock(), auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/cleanup", "Replacement")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": "10.1234/cleanup",
@@ -275,11 +284,12 @@ class TestForceReingestSecurity:
                      "journal": "J2",
                  },
              ):
-            result = await _ingest_pdf(pdf, project="proj-a", doi="10.1234/cleanup", force=True)
+            result = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/cleanup", force=True)
 
-        # Force cleanup is deferred to the caller; _ingest_pdf returns
+        # Force cleanup is deferred to the caller; ingest_pdf returns
         # _force_old_paper_id for the caller to handle cleanup.
-        assert result.get("_force_old_paper_id") == "old-paper-id"
+        assert isinstance(result, IngestResult)
+        assert getattr(result, "_force_old_paper_id", None) == "old-paper-id"
         # The force lock must still be released for future attempts
         assert log.force_claim("10.1234/cleanup") is True
         log.force_release("10.1234/cleanup")
@@ -291,7 +301,7 @@ class TestForceReingestSecurity:
             def is_project_member(self, project, user_id):
                 return True
 
-        class FakeProjectManager:
+        class FakePM:
             def get(self, name):
                 return {"name": name}
 
@@ -315,11 +325,12 @@ class TestForceReingestSecurity:
         mock_log.get_by_doi.return_value = {"status": "success"}
 
         with patch("backend.ingestion.router.get_auth_db", return_value=FakeDB()), \
-             patch("backend.ingestion.router.get_project_manager", return_value=FakeProjectManager()), \
+             patch("backend.ingestion.router.get_project_manager", return_value=FakePM()), \
              patch("backend.ingestion.router.get_store", return_value=store), \
              patch("backend.ingestion.router.get_ingestion_log", return_value=mock_log), \
+             patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
              patch(
-                 "backend.ingestion.router.fetch_pdf_for_doi",
+                 "backend.paper_service.fetch_pdf_for_doi",
                  new_callable=AsyncMock,
                  side_effect=AssertionError("fetch should not run"),
              ):
@@ -385,10 +396,10 @@ class TestForceReingestSecurity:
              patch("backend.ingestion.router.get_catalog", return_value=catalog), \
              patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
              patch("backend.ingestion.router.get_project_manager", return_value=pm), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Admin Default")), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Admin Default")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": doi,
@@ -411,6 +422,7 @@ class TestForceReingestSecurity:
         """Cleanup failures should not surface as a clean successful replacement."""
         from backend.ingestion.ingestion_log import IngestionLog
         from backend.metadata_db import MetadataDB
+        from backend.models import CoreScope
 
         doi = "10.1234/cleanup-failure"
         pdf = tmp_path / "cleanup-failure.pdf"
@@ -440,13 +452,14 @@ class TestForceReingestSecurity:
         store.add_chunks.return_value = ["new-paper::chunk0"]
         store.delete_paper.side_effect = RuntimeError("delete boom")
 
-        with patch("backend.ingestion.router.get_store", return_value=store), \
-             patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-             patch("backend.ingestion.router.get_catalog"), \
-             patch("backend.ingestion.router.get_project_manager"), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
+        service = PaperService(
+            store=store, log=log, catalog=MagicMock(),
+            pm=MagicMock(), auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": doi,
@@ -456,12 +469,13 @@ class TestForceReingestSecurity:
                      "journal": "J2",
                  },
              ):
-            result = await _ingest_pdf(pdf, doi=doi, force=True)
+            result = await service.ingest_pdf(pdf, CoreScope(), doi=doi, force=True)
 
-        # Force cleanup is deferred to the caller; _ingest_pdf returns the
+        # Force cleanup is deferred to the caller; ingest_pdf returns the
         # old paper info so the caller can clean up after routing succeeds.
-        assert result.get("_force_old_paper_id") == "old-paper-id"
-        old_entry = result.get("_force_old_log_entry")
+        assert isinstance(result, IngestResult)
+        assert getattr(result, "_force_old_paper_id", None) == "old-paper-id"
+        old_entry = getattr(result, "_force_old_log_entry", None)
         assert old_entry is not None
         assert old_entry["paper_id"] == "old-paper-id"
         assert old_entry["status"] == "success"

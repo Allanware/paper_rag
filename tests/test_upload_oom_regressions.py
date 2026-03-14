@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 import backend.config
 from backend.ingestion.router import upload_pdf
+from backend.paper_service import PaperService
 
 
 class ChunkedOnlyUpload:
@@ -41,10 +42,16 @@ class ChunkedOnlyUpload:
 async def test_upload_pdf_rejects_oversize_without_unbounded_read(tmp_path):
     file = ChunkedOnlyUpload()
 
+    mock_ingest = AsyncMock()
+
     with patch.object(backend.config.settings, "data_dir", Path(tmp_path)), \
          patch("backend.ingestion.router.MAX_UPLOAD_BYTES", 1024), \
          patch("backend.ingestion.router.get_auth_db", return_value=MagicMock()), \
-         patch("backend.ingestion.router._ingest_pdf", new_callable=AsyncMock) as mock_ingest:
+         patch("backend.ingestion.router.get_store", return_value=MagicMock()), \
+         patch("backend.ingestion.router.get_ingestion_log", return_value=MagicMock()), \
+         patch("backend.ingestion.router.get_catalog", return_value=MagicMock()), \
+         patch("backend.ingestion.router.get_project_manager", return_value=MagicMock()), \
+         patch.object(PaperService, "ingest_and_route", mock_ingest):
         with pytest.raises(HTTPException) as excinfo:
             await upload_pdf(
                 file=file,

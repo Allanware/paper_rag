@@ -272,8 +272,9 @@ async def phase_ingest(
 ) -> dict:
     """Phase 4: Ingest papers into ChromaDB + BM25."""
     import backend.config
-    from backend.ingestion.router import _ingest_pdf
+    from backend.ingestion.dependencies import get_paper_service
     from backend.ingestion import dependencies
+    from backend.models import CoreScope, IngestResult, DuplicateResult
 
     logger.info("\n" + "=" * 60)
     logger.info("=== PHASE 4: Ingest papers ===")
@@ -332,24 +333,31 @@ async def phase_ingest(
 
         try:
             # All papers in core_papers.json are core papers — ingest
-            # without a project so they get projects="[]" in ChromaDB,
-            # matching the core_only scope filter.
-            result = await _ingest_pdf(
-                pdf_path, project=None, doi=doi, force=fresh,
+            # and route in one call so they end up in the core catalog.
+            service = get_paper_service()
+            result = await service.ingest_and_route(
+                pdf_path, CoreScope(), doi=doi, force=fresh,
             )
-            if result and result.get("chunks", 0) > 0:
-                logger.info("  OK: %d chunks", result["chunks"])
+            if isinstance(result, IngestResult) and result.chunks > 0:
+                logger.info("  OK: %d chunks", result.chunks)
                 results["ingested"].append({
                     "doi": doi,
                     "title": paper.get("title", ""),
-                    "chunks": result["chunks"],
+                    "chunks": result.chunks,
+                })
+            elif isinstance(result, DuplicateResult):
+                logger.info("  SKIP: duplicate")
+                results["ingested"].append({
+                    "doi": doi,
+                    "title": paper.get("title", ""),
+                    "chunks": result.chunks,
                 })
             else:
-                logger.warning("  FAILED: 0 chunks")
+                logger.warning("  FAILED: %s", result._serialize())
                 results["failed"].append({
                     "doi": doi,
                     "title": paper.get("title", ""),
-                    "error": str(result),
+                    "error": str(result._serialize()),
                 })
         except Exception as e:
             logger.error("  ERROR: %s", e)

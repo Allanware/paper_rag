@@ -118,10 +118,10 @@ class TestProjectRegressions:
         mock_store.add_chunks.return_value = ["chunk-1"]
 
         with patch("backend.ingestion.router.get_store", return_value=mock_store), \
-             patch("backend.ingestion.router.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.ingestion.router.parse_pdf", return_value=_parsed("10.1234/ghost", "Ghost Paper")), \
+             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+             patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/ghost", "Ghost Paper")), \
              patch(
-                 "backend.ingestion.router.resolve_doi",
+                 "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
                  return_value={
                      "doi": "10.1234/ghost",

@@ -5,8 +5,17 @@ import pytest
 
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import _ingest_pdf
 from backend.metadata_db import MetadataDB
+from backend.models import (
+    CoreScope,
+    DuplicateResult,
+    IngestResult,
+    IngestionError,
+    MovedToCoreResult,
+    ProjectScope,
+    SharedResult,
+)
+from backend.paper_service import PaperService
 
 
 def _mock_parsed(title="Test Paper", doi="10.1234/test"):
@@ -20,155 +29,229 @@ def _mock_parsed(title="Test Paper", doi="10.1234/test"):
     )
 
 
+class FakeStore:
+    """In-memory store for duplicate-detection tests."""
+    def __init__(self):
+        self._papers: dict[str, dict] = {}  # paper_id -> metadata
+        self.add_calls = 0
+
+    def find_paper_by_doi(self, doi):
+        for p in self._papers.values():
+            if p.get("paper_doi") == doi:
+                return p
+        return None
+
+    def add_chunks(self, texts, metadatas):
+        self.add_calls += 1
+        paper_id = metadatas[0].paper_id
+        self._papers[paper_id] = {
+            "paper_id": paper_id,
+            "paper_title": metadatas[0].paper_title,
+            "paper_authors": metadatas[0].paper_authors,
+            "paper_year": metadatas[0].paper_year,
+            "paper_doi": metadatas[0].paper_doi,
+            "paper_journal": metadatas[0].paper_journal,
+            "projects": metadatas[0].projects,
+            "chunk_count": len(metadatas),
+        }
+        return [f"{m.paper_id}::chunk{m.chunk_index}" for m in metadatas]
+
+    def add_project_to_paper(self, paper_id, project):
+        if paper_id in self._papers:
+            self._papers[paper_id]["projects"].append(project)
+            return self._papers[paper_id]["chunk_count"]
+        return 0
+
+    def move_paper_to_core(self, paper_id):
+        if paper_id in self._papers:
+            self._papers[paper_id]["projects"] = ["__core__"]
+            return self._papers[paper_id]["chunk_count"]
+        return 0
+
+    def delete_paper(self, paper_id):
+        return 1 if self._papers.pop(paper_id, None) else 0
+
+
+class FakeCatalog:
+    def append(self, entry): pass
+    def remove(self, doi): pass
+
+
+class FakeProjectManager:
+    def get(self, name): return {"name": name}
+    def add_paper(self, project, entry): pass
+    def remove_paper_from_all(self, doi): pass
+
+
+class FakeAuthDB:
+    def is_project_member(self, project, user_id): return True
+
+
+def _make_service(store=None, log=None, tmp_path=None):
+    if store is None:
+        store = FakeStore()
+    if log is None:
+        log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
+    return PaperService(
+        store=store,
+        log=log,
+        catalog=FakeCatalog(),
+        pm=FakeProjectManager(),
+        auth_db=FakeAuthDB(),
+    ), store, log
+
+
 @pytest.mark.anyio
 async def test_duplicate_doi_returns_existing(tmp_path):
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result1 = await _ingest_pdf(pdf, doi="10.1234/test")
-        assert result1["chunks"] > 0
-        assert "duplicate" not in result1
+        result1 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        assert result1.chunks > 0
 
-        result2 = await _ingest_pdf(pdf, doi="10.1234/test")
-        assert result2.get("duplicate") is True
-        assert result2["paper_id"] == result1["paper_id"]
+        result2 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result2, DuplicateResult)
+        assert result2.paper_id == result1.paper_id
 
 
 @pytest.mark.anyio
 async def test_force_reingest_replaces_paper(tmp_path):
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result1 = await _ingest_pdf(pdf, doi="10.1234/test")
-        first_id = result1["paper_id"]
+        result1 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        first_id = result1.paper_id
 
-        result2 = await _ingest_pdf(pdf, doi="10.1234/test", force=True)
-        assert result2.get("duplicate") is not True
-        assert result2["paper_id"] != first_id
-        assert result2["chunks"] > 0
+        result2 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test", force=True)
+        assert isinstance(result2, IngestResult)
+        assert result2.paper_id != first_id
+        assert result2.chunks > 0
 
 
 @pytest.mark.anyio
 async def test_no_doi_returns_error(tmp_path):
     """PDFs without a discoverable DOI should fail with a clear error."""
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed(doi=None)), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, side_effect=Exception("no doi")):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed(doi=None)), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, side_effect=Exception("no doi")):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        result = await _ingest_pdf(pdf)
-        assert result["error"] is not None
-        assert result["chunks"] == 0
-        assert "DOI" in result["error"]
+        result = await service.ingest_pdf(pdf, CoreScope())
+        assert isinstance(result, IngestionError)
+        assert result.chunks == 0
+        assert "DOI" in result.error
 
 
 @pytest.mark.anyio
 async def test_scenario1_core_paper_added_to_project(tmp_path):
     """Paper in core, attempt to add to project -> rejected with helpful message."""
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        # First: add to core (no project)
-        result1 = await _ingest_pdf(pdf, doi="10.1234/test")
-        assert result1["chunks"] > 0
+        result1 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        assert result1.chunks > 0
 
-        # Second: try to add to project
-        result2 = await _ingest_pdf(pdf, project="my-project", doi="10.1234/test")
-        assert result2.get("duplicate") is True
-        assert result2.get("duplicate_location") == "core"
-        assert "Core Library" in result2["message"]
+        result2 = await service.ingest_pdf(pdf, ProjectScope("my-project"), doi="10.1234/test")
+        assert isinstance(result2, DuplicateResult)
+        assert result2.duplicate_location == "core"
+        assert "Core Library" in result2.message
 
 
 @pytest.mark.anyio
 async def test_scenario2_project_paper_moved_to_core(tmp_path):
     """Paper in project, attempt to add to core -> auto-move to core."""
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        # First: add to project
-        result1 = await _ingest_pdf(pdf, project="proj-y", doi="10.1234/test")
-        assert result1["chunks"] > 0
+        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        assert result1.chunks > 0
 
-        # Second: add to core (no project) -> should auto-move
-        result2 = await _ingest_pdf(pdf, doi="10.1234/test")
-        assert result2.get("duplicate") is not True
-        assert result2.get("moved_to_core") is True
-        assert "proj-y" in result2["message"]
-        assert "Core Library" in result2["message"]
+        result2 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result2, MovedToCoreResult)
+        assert "proj-y" in result2.message
+        assert "Core Library" in result2.message
 
 
 @pytest.mark.anyio
 async def test_scenario3_project_paper_shared_to_another(tmp_path):
     """Paper in project Y, add to project X -> shared without re-ingestion."""
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        # First: add to project Y
-        result1 = await _ingest_pdf(pdf, project="proj-y", doi="10.1234/test")
-        assert result1["chunks"] > 0
+        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        assert result1.chunks > 0
 
-        # Second: add to project X -> should share
-        result2 = await _ingest_pdf(pdf, project="proj-x", doi="10.1234/test")
-        assert result2.get("duplicate") is not True
-        assert result2.get("shared") is True
-        assert result2["paper_id"] == result1["paper_id"]
-        assert "proj-x" in result2["message"]
+        result2 = await service.ingest_pdf(pdf, ProjectScope("proj-x"), doi="10.1234/test")
+        assert isinstance(result2, SharedResult)
+        assert result2.paper_id == result1.paper_id
+        assert "proj-x" in result2.message
 
 
 @pytest.mark.anyio
 async def test_scenario2_multi_project_paper_moved_to_core(tmp_path):
     """Paper in projects X and Y, attempt to add to core -> auto-move, message lists both."""
-    with patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
+    service, store, log = _make_service(tmp_path=tmp_path)
+
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, return_value={"doi": "10.1234/test", "authors": ["Test A"], "year": 2024, "journal": "J"}):
         pdf = tmp_path / "test.pdf"
         pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
-        # Add to project Y
-        result1 = await _ingest_pdf(pdf, project="proj-y", doi="10.1234/test")
-        assert result1["chunks"] > 0
-        # Share to project X
-        result2 = await _ingest_pdf(pdf, project="proj-x", doi="10.1234/test")
-        assert result2.get("shared") is True
+        result1 = await service.ingest_pdf(pdf, ProjectScope("proj-y"), doi="10.1234/test")
+        assert isinstance(result1, IngestResult)
+        assert result1.chunks > 0
 
-        # Now try to add to core -> should auto-move from both projects
-        result3 = await _ingest_pdf(pdf, doi="10.1234/test")
-        assert result3.get("moved_to_core") is True
-        assert "proj-y" in result3["message"]
-        assert "proj-x" in result3["message"]
+        result2 = await service.ingest_pdf(pdf, ProjectScope("proj-x"), doi="10.1234/test")
+        assert isinstance(result2, SharedResult)
+
+        result3 = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
+        assert isinstance(result3, MovedToCoreResult)
+        assert "proj-y" in result3.message
+        assert "proj-x" in result3.message
 
 
 @pytest.mark.anyio
 async def test_concurrent_ingest_rejects_second_claimant_before_expensive_work(tmp_path):
     """A concurrent ingest for the same DOI should be rejected by try_claim().
 
-    This exercises the end-to-end router flow: the first worker claims the DOI
+    This exercises the end-to-end flow: the first worker claims the DOI
     and blocks in metadata resolution, while the second worker reaches the
     claim step and must return a duplicate response without parsing or indexing.
     """
-
-    class FakeStore:
-        def __init__(self):
-            self.add_calls = 0
-
-        def find_paper_by_doi(self, doi):
-            return None
-
-        def add_chunks(self, texts, metadatas):
-            self.add_calls += 1
-            return [f"{m.paper_id}::chunk{m.chunk_index}" for m in metadatas]
-
-    log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
     store = FakeStore()
+    log = IngestionLog(MetadataDB(tmp_path / "metadata.db"))
+    service = PaperService(
+        store=store, log=log, catalog=FakeCatalog(),
+        pm=FakeProjectManager(), auth_db=FakeAuthDB(),
+    )
+
     pdf = tmp_path / "test.pdf"
     pdf.write_bytes(b"%PDF-" + b"x" * 100_000)
 
@@ -185,25 +268,23 @@ async def test_concurrent_ingest_rejects_second_claimant_before_expensive_work(t
             "journal": "J",
         }
 
-    with patch("backend.ingestion.router.get_ingestion_log", return_value=log), \
-         patch("backend.ingestion.router.get_store", return_value=store), \
-         patch("backend.ingestion.router.parse_pdf", return_value=_mock_parsed()), \
-         patch("backend.ingestion.router.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve) as mock_resolve:
-        first_task = asyncio.create_task(_ingest_pdf(pdf, doi="10.1234/test"))
+    with patch("backend.paper_service.parse_pdf", return_value=_mock_parsed()), \
+         patch("backend.paper_service.resolve_doi", new_callable=AsyncMock, side_effect=slow_resolve) as mock_resolve:
+        first_task = asyncio.create_task(service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test"))
         await first_started.wait()
 
-        second_result = await _ingest_pdf(pdf, doi="10.1234/test")
+        second_result = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/test")
         allow_first_to_finish.set()
         first_result = await first_task
 
-    assert first_result.get("duplicate") is not True
-    assert first_result["chunks"] > 0
-    assert second_result.get("duplicate") is True
-    assert "already being ingested" in second_result["message"]
+    assert isinstance(first_result, IngestResult)
+    assert first_result.chunks > 0
+    assert isinstance(second_result, DuplicateResult)
+    assert "already being ingested" in second_result.message
     assert mock_resolve.await_count == 1
     assert store.add_calls == 1
 
     final_record = log.get_by_doi("10.1234/test")
     assert final_record is not None
     assert final_record["status"] == "success"
-    assert final_record["paper_id"] == first_result["paper_id"]
+    assert final_record["paper_id"] == first_result.paper_id

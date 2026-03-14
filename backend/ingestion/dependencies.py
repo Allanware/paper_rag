@@ -12,6 +12,7 @@ from backend.ingestion.reranker import Reranker
 from backend.ingestion.store import DocumentStore
 from backend.management.projects import ProjectManager
 from backend.metadata_db import MetadataDB
+from backend.paper_service import PaperService
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,16 @@ def get_project_manager() -> ProjectManager:
     return _project_manager
 
 
+def get_paper_service() -> PaperService:
+    return PaperService(
+        store=get_store(),
+        log=get_ingestion_log(),
+        catalog=get_catalog(),
+        pm=get_project_manager(),
+        auth_db=get_auth_db(),
+    )
+
+
 def reset():
     global _auth_db, _metadata_db, _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
     _auth_db = None
@@ -117,3 +128,12 @@ def reset():
     _ingestion_log = None
     _catalog = None
     _project_manager = None
+
+    import gc
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
