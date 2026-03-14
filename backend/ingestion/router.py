@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+MAX_CHUNKS = 5000  # Cap chunk count to bound memory for embeddings
+
 
 def _build_project_paper(result: dict) -> dict | None:
     """Build a project paper entry from an ingestion result.
@@ -304,6 +307,10 @@ async def _ingest_pdf(
     )
 
     chunks = chunk_sections(parsed.sections)
+    if len(chunks) > MAX_CHUNKS:
+        warnings.append(f"Document produced {len(chunks)} chunks, truncated to {MAX_CHUNKS}")
+        logger.warning("Truncating %d chunks to %d for DOI %s", len(chunks), MAX_CHUNKS, doi)
+        chunks = chunks[:MAX_CHUNKS]
     if not chunks:
         if force_old_paper_id:
             log.force_release(doi)
@@ -427,10 +434,20 @@ async def upload_pdf(
     # don't overwrite each other's bytes.
     upload_id = str(uuid.uuid4())
     dest = backend.config.settings.raw_dir / f"_upload_{upload_id}.pdf"
-    content = await file.read()
-    if len(content) > 100 * 1024 * 1024:
+    size = 0
+    try:
+        with open(dest, "wb") as f:
+            while chunk := await file.read(64 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    break
+                f.write(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    if size > MAX_UPLOAD_BYTES:
+        dest.unlink(missing_ok=True)
         raise HTTPException(status_code=413, detail="File too large. Maximum PDF size is 100 MB.")
-    dest.write_bytes(content)
     result = await _ingest_pdf(dest, project=project, force=force)
 
     if result.get("duplicate") or result.get("error"):

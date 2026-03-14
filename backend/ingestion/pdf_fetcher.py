@@ -10,6 +10,7 @@ import backend.config
 logger = logging.getLogger(__name__)
 
 MIN_PDF_SIZE = 50_000  # 50 KB minimum for a valid PDF
+MAX_PDF_DOWNLOAD_BYTES = 100 * 1024 * 1024  # 100 MB cap for PDF downloads
 
 
 def is_valid_pdf_bytes(content: bytes) -> bool:
@@ -144,7 +145,7 @@ async def fetch_pdf_for_doi(
         dest_dir = backend.config.settings.raw_dir
 
     dest = dest_dir / f"{doi.replace('/', '_')}.pdf"
-    if dest.exists() and is_valid_pdf_bytes(dest.read_bytes()):
+    if dest.exists() and is_valid_pdf_file(dest):
         logger.info("PDF already cached: %s", dest.name)
         return dest
 
@@ -171,30 +172,66 @@ async def fetch_pdf_for_doi(
                 logger.info("%s: no PDF URL for %s", source_name, doi)
                 continue
             logger.info("%s: found URL %s", source_name, pdf_url[:120])
-            try:
-                pdf_resp = await client.get(pdf_url)
-                if pdf_resp.status_code == 200 and is_valid_pdf_bytes(pdf_resp.content):
-                    dest.write_bytes(pdf_resp.content)
-                    logger.info("Downloaded PDF via %s: %s (%d bytes)", source_name, dest.name, len(pdf_resp.content))
-                    return dest
-                logger.info("%s: invalid PDF response (status=%d, size=%d)", source_name, pdf_resp.status_code, len(pdf_resp.content))
-            except Exception as e:
-                logger.warning("%s: download failed for %s: %s", source_name, pdf_url[:80], e)
+            result = await _stream_download(client, pdf_url, dest, source_name)
+            if result:
+                return result
 
         # 5th fallback: PMC via PMID
         if pmid:
             pdf_url = await _try_pmc_via_pmid(pmid, client)
             if pdf_url:
                 logger.info("PMC-via-PMID: found URL %s", pdf_url[:120])
-                try:
-                    pdf_resp = await client.get(pdf_url)
-                    if pdf_resp.status_code == 200 and is_valid_pdf_bytes(pdf_resp.content):
-                        dest.write_bytes(pdf_resp.content)
-                        logger.info("Downloaded PDF via PMC-via-PMID: %s (%d bytes)", dest.name, len(pdf_resp.content))
-                        return dest
-                    logger.info("PMC-via-PMID: invalid PDF response (status=%d, size=%d)", pdf_resp.status_code, len(pdf_resp.content))
-                except Exception as e:
-                    logger.warning("PMC-via-PMID: download failed: %s", e)
+                result = await _stream_download(client, pdf_url, dest, "PMC-via-PMID")
+                if result:
+                    return result
             else:
                 logger.info("PMC-via-PMID: no PMC ID found for PMID %s", pmid)
     return None
+
+
+async def _stream_download(
+    client: httpx.AsyncClient, url: str, dest: Path, source_name: str,
+) -> Path | None:
+    """Download a PDF via streaming with a size cap.
+
+    Returns the destination path on success, or None if the download fails,
+    exceeds the size cap, or doesn't look like a valid PDF.
+    """
+    try:
+        # Check Content-Length header for early rejection
+        async with client.stream("GET", url) as resp:
+            if resp.status_code != 200:
+                logger.info("%s: HTTP %d for %s", source_name, resp.status_code, url[:80])
+                return None
+            content_length = resp.headers.get("content-length")
+            if content_length and int(content_length) > MAX_PDF_DOWNLOAD_BYTES:
+                logger.warning("%s: Content-Length %s exceeds %d byte cap", source_name, content_length, MAX_PDF_DOWNLOAD_BYTES)
+                return None
+
+            tmp = dest.with_suffix(".tmp")
+            size = 0
+            try:
+                with open(tmp, "wb") as f:
+                    async for chunk in resp.aiter_bytes(chunk_size=64 * 1024):
+                        size += len(chunk)
+                        if size > MAX_PDF_DOWNLOAD_BYTES:
+                            logger.warning("%s: download exceeded %d byte cap at %d bytes", source_name, MAX_PDF_DOWNLOAD_BYTES, size)
+                            f.close()
+                            tmp.unlink(missing_ok=True)
+                            return None
+                        f.write(chunk)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+
+            if is_valid_pdf_file(tmp):
+                tmp.rename(dest)
+                logger.info("Downloaded PDF via %s: %s (%d bytes)", source_name, dest.name, size)
+                return dest
+
+            logger.info("%s: invalid PDF response (size=%d)", source_name, size)
+            tmp.unlink(missing_ok=True)
+            return None
+    except Exception as e:
+        logger.warning("%s: download failed for %s: %s", source_name, url[:80], e)
+        return None

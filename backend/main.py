@@ -63,6 +63,21 @@ app.add_middleware(
 )
 
 
+# -- Reject oversized request bodies before they are read --
+MAX_CONTENT_LENGTH = 105 * 1024 * 1024  # 100 MB + overhead
+
+
+@app.middleware("http")
+async def reject_oversized_requests(request: Request, call_next) -> Response:
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_CONTENT_LENGTH:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": "Request body too large."},
+        )
+    return await call_next(request)
+
+
 # -- Security headers middleware --
 @app.middleware("http")
 async def security_headers(request: Request, call_next) -> Response:

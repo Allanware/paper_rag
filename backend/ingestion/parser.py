@@ -86,18 +86,21 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         device=AcceleratorDevice.CPU,
     )
 
-    converter = DocumentConverter(
-        format_options={
-            InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
-        }
-    )
-
+    converter = None
+    executor = None
     try:
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            future = executor.submit(converter.convert, str(pdf_path), raises_on_error=False)
-            result = future.result(timeout=timeout)
+        converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+            }
+        )
+
+        executor = ThreadPoolExecutor(max_workers=1)
+        future = executor.submit(converter.convert, str(pdf_path), raises_on_error=False)
+        result = future.result(timeout=timeout)
     except FuturesTimeoutError:
         logger.error("PDF parsing timed out after %ds: %s", timeout, pdf_path.name)
+        future.cancel()
         return ParsedDocument(title="Untitled", error=f"Parsing timed out after {timeout}s")
     except MemoryError:
         logger.error("PDF parsing ran out of memory: %s", pdf_path.name)
@@ -106,6 +109,8 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         logger.error("PDF parsing failed for %s: %s", pdf_path.name, e)
         return ParsedDocument(title="Untitled", error=str(e))
     finally:
+        if executor is not None:
+            executor.shutdown(wait=False)
         del converter
         gc.collect()
         try:

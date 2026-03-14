@@ -62,15 +62,26 @@ async def test_unpaywall_fallback_to_semantic_scholar(tmp_path):
         elif "semanticscholar" in url:
             resp.status_code = 200
             resp.json.return_value = {"openAccessPdf": {"url": "https://example.com/paper.pdf"}}
-        elif url == "https://example.com/paper.pdf":
-            resp.status_code = 200
-            resp.content = pdf_content
         else:
             resp.status_code = 404
         return resp
 
+    class FakeStreamResponse:
+        status_code = 200
+        headers = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_bytes(self, chunk_size=64 * 1024):
+            yield pdf_content
+
     mock_client = AsyncMock()
     mock_client.get = mock_get
+    mock_client.stream = MagicMock(return_value=FakeStreamResponse())
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
 
@@ -99,3 +110,48 @@ async def test_all_sources_fail_returns_none(tmp_path):
         result = await fetch_pdf_for_doi("10.9999/nothing", dest_dir=tmp_path)
 
     assert result is None
+
+
+@pytest.mark.anyio
+async def test_pdf_download_uses_streaming_instead_of_buffering_full_response(tmp_path):
+    """Large PDF downloads should be streamed in chunks, not loaded via response.content."""
+
+    class FakeStreamResponse:
+        status_code = 200
+        headers = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_bytes(self, chunk_size=64 * 1024):
+            yield b"%PDF-"
+            yield b"x" * MIN_PDF_SIZE
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, **kwargs):
+            raise AssertionError("buffered PDF download should not use client.get(...).content")
+
+        def stream(self, method, url, **kwargs):
+            assert method == "GET"
+            assert url == "https://example.com/paper.pdf"
+            return FakeStreamResponse()
+
+    with patch("backend.ingestion.pdf_fetcher._try_unpaywall", new_callable=AsyncMock, return_value="https://example.com/paper.pdf"), \
+         patch("backend.ingestion.pdf_fetcher._try_semantic_scholar", new_callable=AsyncMock, return_value=None), \
+         patch("backend.ingestion.pdf_fetcher._try_openalex", new_callable=AsyncMock, return_value=None), \
+         patch("backend.ingestion.pdf_fetcher._try_europepmc", new_callable=AsyncMock, return_value=None), \
+         patch("backend.ingestion.pdf_fetcher.httpx.AsyncClient", return_value=FakeClient()):
+        result = await fetch_pdf_for_doi("10.1234/streamed", dest_dir=tmp_path)
+
+    assert result is not None
+    assert result.exists()
+    assert is_valid_pdf_file(result) is True
