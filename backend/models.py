@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Union
 
 # Sentinel value stored in ChunkMetadata.projects for core-library papers.
 # ChromaDB forbids empty arrays in metadata, so we use this marker instead.
@@ -86,3 +87,190 @@ class IngestionRecord:
     )
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Paper scope types — replace ambiguous (project: str | None, core: bool)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CoreScope:
+    """Paper targets the core library."""
+
+
+@dataclass(frozen=True)
+class ProjectScope:
+    """Paper targets a specific project."""
+    name: str
+
+
+PaperScope = Union[CoreScope, ProjectScope]
+
+
+# ---------------------------------------------------------------------------
+# Ingestion result types — replace untyped dicts from _ingest_pdf
+# ---------------------------------------------------------------------------
+
+@dataclass
+class IngestResult:
+    """A brand-new paper was successfully ingested."""
+    paper_id: str
+    title: str
+    authors: list[str]
+    year: int
+    doi: str | None
+    journal: str
+    chunks: int
+    warnings: list[str] = field(default_factory=list)
+
+    def _serialize(self) -> dict:
+        return {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "authors": self.authors,
+            "year": self.year,
+            "doi": self.doi,
+            "journal": self.journal,
+            "chunks": self.chunks,
+            "warnings": self.warnings,
+        }
+
+
+@dataclass
+class DuplicateResult:
+    """Paper already exists at the target location."""
+    paper_id: str | None
+    title: str
+    chunks: int
+    message: str
+    duplicate_location: str = ""
+    duplicate_projects: list[str] = field(default_factory=list)
+
+    def _serialize(self) -> dict:
+        d: dict = {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "chunks": self.chunks,
+            "duplicate": True,
+            "message": self.message,
+        }
+        if self.duplicate_location:
+            d["duplicate_location"] = self.duplicate_location
+        if self.duplicate_projects:
+            d["duplicate_projects"] = self.duplicate_projects
+        return d
+
+
+@dataclass
+class SharedResult:
+    """Existing paper was shared to a new project (no re-ingestion)."""
+    paper_id: str
+    title: str
+    chunks: int
+    doi: str
+    authors: str
+    year: int
+    journal: str
+    message: str
+
+    def _serialize(self) -> dict:
+        return {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "chunks": self.chunks,
+            "doi": self.doi,
+            "authors": self.authors,
+            "year": self.year,
+            "journal": self.journal,
+            "shared": True,
+            "message": self.message,
+        }
+
+
+@dataclass
+class MovedToCoreResult:
+    """Paper was moved from project(s) to core library."""
+    paper_id: str
+    title: str
+    chunks: int
+    doi: str
+    authors: str
+    year: int
+    journal: str
+    previous_projects: list[str]
+    message: str
+
+    def _serialize(self) -> dict:
+        return {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "chunks": self.chunks,
+            "doi": self.doi,
+            "authors": self.authors,
+            "year": self.year,
+            "journal": self.journal,
+            "moved_to_core": True,
+            "previous_projects": self.previous_projects,
+            "message": self.message,
+        }
+
+
+@dataclass
+class IngestionError:
+    """Ingestion failed at some stage."""
+    paper_id: str | None
+    title: str
+    doi: str | None = None
+    chunks: int = 0
+    error: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+    def _serialize(self) -> dict:
+        d: dict = {
+            "paper_id": self.paper_id,
+            "title": self.title,
+            "chunks": self.chunks,
+        }
+        if self.error:
+            d["error"] = self.error
+        if self.warnings:
+            d["warnings"] = self.warnings
+        if self.doi:
+            d["doi"] = self.doi
+        return d
+
+
+IngestionOutcome = Union[
+    IngestResult, DuplicateResult, SharedResult, MovedToCoreResult, IngestionError
+]
+
+
+# ---------------------------------------------------------------------------
+# Delete result types
+# ---------------------------------------------------------------------------
+
+@dataclass
+class DeleteResult:
+    """Paper was fully deleted from all stores."""
+    paper_id: str
+    deleted_chunks: int
+    warnings: list[str] = field(default_factory=list)
+
+    def _serialize(self) -> dict:
+        d: dict = {"paper_id": self.paper_id, "deleted_chunks": self.deleted_chunks}
+        if self.warnings:
+            d["warnings"] = self.warnings
+        return d
+
+
+@dataclass
+class ScopedRemoveResult:
+    """Paper was removed from one project (still exists elsewhere)."""
+    paper_id: str
+    removed_from: str
+
+    def _serialize(self) -> dict:
+        return {"paper_id": self.paper_id, "removed_from": self.removed_from}
+
+
+DeleteOutcome = Union[DeleteResult, ScopedRemoveResult]

@@ -28,8 +28,8 @@ PDF/DOI
 | `ingestion_log.py` | Per-DOI ingestion state tracking (success/failed/partial). |
 | `pdf_fetcher.py` | Multi-source PDF fetcher: tries Unpaywall, Semantic Scholar, PMC in order. |
 | `catalog.py` | PaperCatalog: manages `data/core_papers.json` (core papers with `core=true`). |
-| `dependencies.py` | Singleton DI container: lazy-inits embedder, store, BM25, reranker, ingestion log, catalog, project manager. |
-| `router.py` | API routes: `POST /papers` (upload PDF), `POST /papers/doi` (fetch by DOI + ingest). |
+| `dependencies.py` | Singleton DI container: lazy-inits embedder, store, BM25, reranker, ingestion log, catalog, project manager. `reset()` clears singletons + frees GPU memory. |
+| `router.py` | Thin HTTP adapters: `POST /papers` (upload PDF), `POST /papers/doi` (fetch by DOI + ingest), `POST /papers/bib` (parse .bib). Delegates to `PaperService.resolve_and_authorize()` + `ingest_and_route()`. |
 
 ## Key details
 

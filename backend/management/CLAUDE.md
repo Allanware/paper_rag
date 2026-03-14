@@ -7,7 +7,7 @@ Project and paper CRUD operations.
 | File | Responsibility |
 |------|---------------|
 | `projects.py` | `ProjectManager`: per-project directories (`data/projects/{name}/`), creates `config.json` + `papers.json` per project |
-| `router.py` | API routes for `/projects` CRUD and `/papers` listing/deletion (reads catalog + ingestion log) |
+| `router.py` | Thin HTTP adapters for `/projects` CRUD, `/papers` listing/deletion, member management. Delegates to `PaperService` for paper operations. |
 
 ## API endpoints
 

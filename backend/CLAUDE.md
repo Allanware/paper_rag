@@ -7,7 +7,8 @@ FastAPI application serving the RAG API and (in production) the frontend static 
 ```
 main.py              # FastAPI app, CORS, serves frontend/dist/
 config.py            # Settings from .env (pydantic-settings)
-models.py            # Dataclasses: Paper, ChunkMetadata, SearchResult, etc.
+models.py            # Dataclasses: Paper, ChunkMetadata, SearchResult, scope/result types
+paper_service.py     # PaperService: all paper lifecycle logic (ingest, route, delete, list)
 ingestion/           # PDF parsing, chunking, embedding, storage (see ingestion/CLAUDE.md)
 retrieval/           # 5-stage query pipeline (see retrieval/CLAUDE.md)
 management/          # Project/paper CRUD (see management/CLAUDE.md)
@@ -32,6 +33,8 @@ Admin seeded on startup from `ADMIN_USERNAME` + `ADMIN_PASSWORD` env vars.
 - Pydantic `BaseSettings` only for configuration (`config.py`)
 - FastAPI routers in each subpackage's `router.py`
 - Singleton services via `ingestion/dependencies.py` (lazy init: embedder, store, BM25, reranker, ingestion log, catalog, project manager)
+- `PaperService` in `paper_service.py` owns all paper lifecycle logic; routers are thin HTTP adapters that call service methods
+- Typed scope objects (`CoreScope`, `ProjectScope`) and result types (`IngestResult`, `DuplicateResult`, etc.) in `models.py` — no untyped dicts cross service boundaries
 - `AuthenticationError` is always re-raised (never silently caught)
 
 ## Configuration
@@ -87,7 +90,7 @@ Layer 1 — Core Paper Catalog (data/core_papers.json)
 
 Layer 2 — Ingestion Log (data/ingestion_log.json)
   "Was this paper successfully ingested?"
-  Written by: _ingest_pdf() on every ingestion attempt
+  Written by: PaperService.ingest_pdf() on every ingestion attempt
   Read by: GET /papers (filters to only successfully ingested), duplicate detection
 
 Layer 3 — Project Papers (data/projects/{name}/papers.json)
