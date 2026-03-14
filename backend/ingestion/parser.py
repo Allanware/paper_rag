@@ -41,7 +41,8 @@ def extract_doi_from_raw_pdf(pdf_path: Path) -> str | None:
     or hyperlink annotations.  Returns the first clean DOI found, or None.
     """
     try:
-        raw = pdf_path.read_bytes()[:200_000]
+        with open(pdf_path, "rb") as f:
+            raw = f.read(200_000)
         match = _DOI_BYTES_RE.search(raw)
         if match:
             doi = match.group(1).decode("ascii", errors="ignore").strip()

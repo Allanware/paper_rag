@@ -371,6 +371,17 @@ async def _ingest_pdf(
                 store.delete_paper(paper_id)
             except Exception as rb_err:
                 logger.error("Rollback of new paper %s also failed: %s", paper_id, rb_err)
+                return {
+                    "paper_id": None,
+                    "title": paper.title,
+                    "chunks": 0,
+                    "error": (
+                        f"Force re-ingest failed: could not remove old paper ({e}) "
+                        f"and rollback of new paper also failed ({rb_err}). "
+                        f"The store may be in an inconsistent state."
+                    ),
+                    "warnings": warnings,
+                }
             return {
                 "paper_id": None,
                 "title": paper.title,
@@ -513,10 +524,15 @@ async def parse_bib(
     if not file.filename or not file.filename.endswith(".bib"):
         raise HTTPException(status_code=400, detail="Only .bib files are accepted")
 
-    raw = await file.read()
-    if len(raw) > 1 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="File too large. Maximum .bib size is 1 MB.")
-    content = raw.decode("utf-8", errors="replace")
+    max_bib_bytes = 1 * 1024 * 1024
+    chunks = []
+    size = 0
+    while chunk := await file.read(64 * 1024):
+        size += len(chunk)
+        if size > max_bib_bytes:
+            raise HTTPException(status_code=413, detail="File too large. Maximum .bib size is 1 MB.")
+        chunks.append(chunk)
+    content = b"".join(chunks).decode("utf-8", errors="replace")
     bib_db = bibtexparser.loads(content)
 
     entries: list[dict] = []
