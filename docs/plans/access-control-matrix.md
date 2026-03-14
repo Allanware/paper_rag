@@ -35,6 +35,14 @@
 | **Delete core paper** | — | — | — | — | yes |
 | **Delete project paper** | — | — | yes | yes | yes (any) |
 
+### Paper scope model
+
+- Papers are deduplicated globally by DOI. A DOI refers to one underlying paper record, not one copy per project.
+- Core Library means the paper is visible to all projects.
+- Project membership controls whether a user may attach an existing DOI to that project or upload a new DOI into that project.
+- If a member uploads or adds by DOI into project `X` and that DOI already exists in project `Y`, the system shares the existing paper with project `X` instead of re-ingesting a second copy.
+- Project membership does not imply exclusive ownership of a DOI. Privacy is enforced at query and listing time by project scope, not by preventing later attachment of the same DOI to another authorized project.
+
 ## Query
 
 | Operation | Anonymous | Logged-in (non-member) | Member | Creator | Admin |

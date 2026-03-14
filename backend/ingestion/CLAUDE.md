@@ -35,5 +35,6 @@ PDF/DOI
 
 - Each chunk stores metadata in ChromaDB: `paper_authors` (citation key form like "Smith et al., 2023"), `section_path`, `paper_doi`, `chunk_type` ("text", "table", "figure_caption").
 - Chunk IDs follow the pattern `{paper_id}::chunk{index}`.
-- Duplicate detection: if DOI exists in ingestion log, upload is rejected.
+- DOI scope model: papers are deduplicated globally by DOI. If a DOI already exists in another project, adding it to a new project shares the existing paper instead of ingesting a second copy.
+- Duplicate detection: same-target DOI adds are rejected, project-to-project adds share the existing paper, and project-to-core adds move the paper into Core Library.
 - Uploaded PDFs renamed to `{doi}.pdf` (slashes → underscores), stored in `data/raw/`.

@@ -30,12 +30,45 @@ def test_parse_timeout(tmp_path, monkeypatch):
     assert result.sections == []
 
 
+def test_parse_timeout_returns_promptly(tmp_path):
+    """Timeout should bound wall-clock time, not just the returned error string."""
+    pdf = tmp_path / "test.pdf"
+    pdf.write_bytes(b"%PDF-" + b"x" * 1000)
+
+    def slow_convert(*args, **kwargs):
+        time.sleep(1.0)
+        return MagicMock()
+
+    with patch("backend.ingestion.parser.DocumentConverter") as mock_cls:
+        mock_cls.return_value.convert = slow_convert
+        start = time.monotonic()
+        result = parse_pdf(pdf, timeout=0.05)
+        elapsed = time.monotonic() - start
+
+    assert result.error is not None
+    assert "timed out" in result.error
+    assert elapsed < 0.5, f"parse_pdf took {elapsed:.3f}s despite a 0.05s timeout"
+
+
 def test_parse_memory_error(tmp_path):
     pdf = tmp_path / "test.pdf"
     pdf.write_bytes(b"%PDF-" + b"x" * 1000)
 
     with patch("backend.ingestion.parser.DocumentConverter") as mock_cls:
         mock_cls.return_value.convert = _memory_error_convert
+        result = parse_pdf(pdf, timeout=10)
+
+    assert result.error is not None
+    assert "memory" in result.error.lower()
+    assert result.sections == []
+
+
+def test_parse_converter_init_memory_error(tmp_path):
+    """OOM during converter construction should return a clean parse error, not raise."""
+    pdf = tmp_path / "test.pdf"
+    pdf.write_bytes(b"%PDF-" + b"x" * 1000)
+
+    with patch("backend.ingestion.parser.DocumentConverter", side_effect=MemoryError("init oom")):
         result = parse_pdf(pdf, timeout=10)
 
     assert result.error is not None
