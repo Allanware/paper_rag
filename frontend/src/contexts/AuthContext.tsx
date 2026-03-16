@@ -10,6 +10,7 @@ interface User {
 interface AuthContextValue {
   user: User | null;
   token: string | null;
+  loading: boolean;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, password: string, inviteCode: string) => Promise<void>;
   logout: () => void;
@@ -22,12 +23,17 @@ const TOKEN_KEY = "auth_token";
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
+  const [loading, setLoading] = useState<boolean>(() => !!localStorage.getItem(TOKEN_KEY));
 
   useEffect(() => {
     if (token) {
+      setLoading(true);
       api.get("/auth/me", { headers: { Authorization: `Bearer ${token}` } })
         .then(res => setUser(res.data))
-        .catch(() => { setToken(null); localStorage.removeItem(TOKEN_KEY); });
+        .catch(() => { setToken(null); localStorage.removeItem(TOKEN_KEY); })
+        .finally(() => setLoading(false));
+    } else {
+      setLoading(false);
     }
   }, [token]);
 
@@ -54,7 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );
