@@ -151,6 +151,20 @@ if _frontend_dist.is_dir():
     # Serve static assets (js, css, etc.)
     app.mount("/assets", StaticFiles(directory=_frontend_dist / "assets"), name="assets")
 
+    # Client-side routes that collide with API paths (e.g. /projects).
+    # Browser refreshes send Accept: text/html; API calls send application/json.
+    _SPA_ROUTES = {"/projects", "/papers", "/library", "/upload", "/admin", "/login", "/register"}
+
+    @app.middleware("http")
+    async def spa_html_routing(request: Request, call_next) -> Response:
+        if (
+            request.method == "GET"
+            and request.url.path in _SPA_ROUTES
+            and "text/html" in request.headers.get("accept", "")
+        ):
+            return FileResponse(_frontend_dist / "index.html")
+        return await call_next(request)
+
     # Catch-all: serve index.html for any non-API route (client-side routing)
     @app.get("/{path:path}")
     async def serve_spa(path: str):
