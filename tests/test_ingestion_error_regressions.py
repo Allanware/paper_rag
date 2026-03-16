@@ -9,7 +9,7 @@ from fastapi import HTTPException
 import backend.config
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import add_by_doi, upload_pdf
+from backend.ingestion.router import add_by_doi, parse_bib, upload_pdf
 from backend.models import IngestionRecord
 from backend.management.router import _build_paper_list, delete_paper
 from backend.metadata_db import MetadataDB
@@ -647,6 +647,224 @@ class TestIngestionErrorRegressions:
 
         assert "proj1" in store._papers["p1"]["projects"]
 
+    def test_shared_scoped_delete_store_failure_does_not_remove_project_metadata_first(self, tmp_path):
+        """If scoped store cleanup fails, the project's metadata row should not already be gone."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("proj1", "")
+        pm.add_paper("proj1", {
+            "doi": "10.1234/shared-store-fail",
+            "title": "Shared Paper",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["Author A"],
+            "source": "manual",
+        })
+
+        store = MagicMock()
+        store.list_papers.return_value = [
+            {"paper_id": "p1", "paper_doi": "10.1234/shared-store-fail"},
+        ]
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/shared-store-fail",
+            "projects": ["proj1", "proj2"],
+            "chunk_count": 1,
+        }
+        store.remove_project_from_paper.side_effect = RuntimeError("store project-tag removal failed")
+
+        auth_db = MagicMock()
+        auth_db.is_project_member.return_value = True
+
+        service = PaperService(store=store, log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=auth_db)
+
+        with pytest.raises(RuntimeError):
+            service.delete_paper(
+                "p1",
+                project="proj1",
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert any(p["doi"] == "10.1234/shared-store-fail" for p in pm.get_papers("proj1"))
+
+    def test_cleanup_project_papers_metadata_failure_still_deletes_chunks(self):
+        """Chunks are deleted first; metadata cleanup failure does not prevent chunk deletion."""
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/project-cleanup-partial",
+            "projects": ["proj1"],
+            "chunk_count": 1,
+        }
+        store.delete_paper.return_value = 1
+
+        pm = MagicMock()
+        pm.get_paper_dois.return_value = ["10.1234/project-cleanup-partial"]
+
+        log = MagicMock()
+        log.delete.side_effect = RuntimeError("log cleanup failed")
+
+        service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+
+        with pytest.raises(RuntimeError):
+            service.cleanup_project_papers("proj1")
+
+        # Chunks are deleted first (irreversible), metadata failure propagates after
+        store.delete_paper.assert_called_once_with("p1")
+
+    def test_cleanup_project_papers_store_failure_does_not_remove_metadata_first(self):
+        """If project cleanup cannot delete chunks, log/PDF cleanup should not already be committed."""
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/project-store-fail",
+            "projects": ["proj1"],
+            "chunk_count": 1,
+        }
+        store.delete_paper.side_effect = RuntimeError("chroma delete failed")
+
+        pm = MagicMock()
+        pm.get_paper_dois.return_value = ["10.1234/project-store-fail"]
+
+        log = MagicMock()
+        service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+
+        with patch("backend.paper_service._unlink_pdf") as unlink_pdf:
+            with pytest.raises(RuntimeError):
+                service.cleanup_project_papers("proj1")
+
+        log.delete.assert_not_called()
+        unlink_pdf.assert_not_called()
+
+    def test_force_cleanup_old_delete_failure_does_not_strip_old_metadata_first(self):
+        """Force cleanup should not remove old catalog/project metadata before old chunks are deleted."""
+        from backend.models import IngestResult, ProjectScope
+        from backend.paper_service import _ForceContext
+
+        store = MagicMock()
+        store.delete_paper.side_effect = RuntimeError("delete old failed")
+        catalog = MagicMock()
+        pm = MagicMock()
+        service = PaperService(store=store, log=MagicMock(), catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        result = IngestResult(
+            paper_id="new-paper",
+            title="New Paper",
+            authors=["Author A"],
+            year=2025,
+            doi="10.1234/force-cleanup-old",
+            journal="J",
+            chunks=1,
+        )
+        ctx = _ForceContext(
+            old_paper_id="old-paper",
+            old_log_entry={
+                "paper_id": "old-paper",
+                "status": "success",
+                "chunk_count": 1,
+                "title": "Old Paper",
+                "filename": "old.pdf",
+            },
+            old_projects=["__core__"],
+        )
+
+        service.cleanup_force_old_paper(result, ctx, ProjectScope("proj1"))
+
+        store.delete_paper.assert_called_once_with("old-paper")
+        catalog.remove.assert_not_called()
+        assert result.warnings
+
+    @pytest.mark.anyio
+    async def test_success_log_write_failure_does_not_allow_duplicate_reingest(self, tmp_path):
+        """If the final success-log write fails, the DOI should not become ingestable again."""
+        from backend.models import CoreScope
+
+        class _Store:
+            def __init__(self):
+                self._papers: dict[str, dict] = {}
+                self.add_calls = 0
+
+            def find_paper_by_doi(self, doi):
+                for paper in self._papers.values():
+                    if paper["paper_doi"] == doi:
+                        return paper
+                return None
+
+            def add_chunks(self, _texts, metadatas):
+                self.add_calls += 1
+                meta = metadatas[0]
+                self._papers[meta.paper_id] = {
+                    "paper_id": meta.paper_id,
+                    "paper_title": meta.paper_title,
+                    "paper_authors": meta.paper_authors,
+                    "paper_year": meta.paper_year,
+                    "paper_doi": meta.paper_doi,
+                    "paper_journal": meta.paper_journal,
+                    "projects": list(meta.projects),
+                    "chunk_count": len(metadatas),
+                }
+                return [f"{meta.paper_id}::chunk{i}" for i, _ in enumerate(metadatas)]
+
+            def delete_paper(self, paper_id):
+                return 1 if self._papers.pop(paper_id, None) else 0
+
+        class _Log:
+            def get_by_doi(self, doi):
+                return None
+
+            def try_claim(self, doi):
+                return True
+
+            def force_claim(self, doi):
+                return True
+
+            def force_release(self, doi):
+                return None
+
+            def record(self, entry):
+                if entry.status == "success":
+                    raise RuntimeError("log write failed")
+
+            def delete(self, doi):
+                return True
+
+        pdf = tmp_path / "log-fail.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        store = _Store()
+        service = PaperService(
+            store=store,
+            log=_Log(),
+            catalog=MagicMock(),
+            pm=MagicMock(),
+            auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/log-fail", "Paper")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": "10.1234/log-fail",
+                     "title": "Paper",
+                     "authors": ["Author A"],
+                     "year": 2025,
+                     "journal": "J",
+                 },
+             ):
+            with pytest.raises(RuntimeError):
+                await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/log-fail")
+
+            # Second call detects orphaned chunks and returns duplicate
+            from backend.models import DuplicateResult
+            second = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/log-fail")
+            assert isinstance(second, DuplicateResult)
+
+        assert store.add_calls == 1
+
     @pytest.mark.anyio
     async def test_add_by_doi_invalid_doi_raises_400(self):
         """Invalid DOI input should be a 400, not a 200 body containing an error dict."""
@@ -710,3 +928,26 @@ class TestIngestionErrorRegressions:
 
         assert result.get("error"), result
         assert not list(raw_dir.glob("*.pdf"))
+
+    @pytest.mark.anyio
+    async def test_parse_bib_parser_failure_returns_400(self):
+        """Malformed or unsupported BibTeX should return 400 instead of bubbling a parser exception."""
+        class TinyBibUpload:
+            def __init__(self):
+                self.filename = "refs.bib"
+                self._sent = False
+
+            async def read(self, _size: int = -1) -> bytes:
+                if self._sent:
+                    return b""
+                self._sent = True
+                return b"@article{broken"
+
+        file = TinyBibUpload()
+
+        with patch("backend.ingestion.router.bibtexparser.loads", side_effect=ValueError("bad bib")):
+            with pytest.raises(HTTPException) as excinfo:
+                await parse_bib(file=file, user={"sub": 1, "username": "admin", "is_admin": True})
+
+        assert excinfo.value.status_code == 400
+        assert "bib" in excinfo.value.detail.lower()

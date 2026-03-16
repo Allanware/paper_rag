@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import time
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -21,6 +21,7 @@ os.environ["ADMIN_PASSWORD"] = "adminpw"
 
 from backend.auth.database import AuthDB
 from backend.auth.dependencies import get_current_user
+from backend.auth.router import RegisterRequest, delete_user, register
 from backend.auth.tokens import create_token, decode_token
 from backend.config import settings
 from backend.main import app
@@ -239,6 +240,198 @@ class TestLoginRegistrationEdges:
         assert data["user"]["is_admin"] is True
         payload = decode_token(data["token"], secret=settings.jwt_secret)
         assert payload["is_admin"] is True
+
+
+class TestDeleteUserRollback:
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    def test_delete_user_does_not_partially_transfer_projects_when_later_cleanup_fails(self, tmp_path):
+        """User deletion should not mutate earlier owned projects if a later project cleanup aborts."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        other = db.create_user("other", "secretpw")
+        pm.create("proj-a", "")
+        pm.create("proj-b", "")
+        db.add_project_member("proj-a", target["id"], is_creator=True)
+        db.add_project_member("proj-a", other["id"])
+        db.add_project_member("proj-b", target["id"], is_creator=True)
+
+        def cleanup(name: str) -> int:
+            if name == "proj-b":
+                raise RuntimeError("cleanup failed")
+            return 0
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", side_effect=cleanup):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        members = db.list_project_members("proj-a")
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
+
+    def test_delete_user_does_not_delete_solo_projects_before_later_transfer_succeeds(self, tmp_path):
+        """Solo projects should not be deleted if a later creator-transfer step aborts the user deletion."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        other = db.create_user("other", "secretpw")
+        pm.create("solo", "")
+        pm.create("shared", "")
+        db.add_project_member("solo", target["id"], is_creator=True)
+        db.add_project_member("shared", target["id"], is_creator=True)
+        db.add_project_member("shared", other["id"])
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "transfer_creator", side_effect=RuntimeError("transfer failed")):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        assert pm.get("solo") is not None
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo"))
+
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    def test_delete_user_does_not_partially_transfer_multiple_projects_when_a_later_transfer_fails(self, tmp_path):
+        """Creator transfers across multiple projects should not commit partially before user deletion succeeds."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        member_a = db.create_user("member_a", "secretpw")
+        member_b = db.create_user("member_b", "secretpw")
+        for project_name, member in (("proj-a", member_a), ("proj-b", member_b)):
+            pm.create(project_name, "")
+            db.add_project_member(project_name, target["id"], is_creator=True)
+            db.add_project_member(project_name, member["id"])
+
+        original_transfer = db.transfer_creator
+
+        def flaky_transfer(project_name: str, new_creator_id: int) -> None:
+            if project_name == "proj-b":
+                raise RuntimeError("transfer failed")
+            original_transfer(project_name, new_creator_id)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "transfer_creator", side_effect=flaky_transfer):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        members_a = db.list_project_members("proj-a")
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in members_a), members_a
+
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    def test_delete_user_does_not_change_project_ownership_if_final_user_delete_fails(self, tmp_path):
+        """Project transfers should not be committed if the final user delete step fails."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        other = db.create_user("other", "secretpw")
+        pm.create("proj", "")
+        db.add_project_member("proj", target["id"], is_creator=True)
+        db.add_project_member("proj", other["id"])
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    def test_delete_user_does_not_partially_delete_multiple_solo_projects_when_later_delete_fails(self, tmp_path):
+        """Deleting one solo project should not commit if a later solo-project delete aborts."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        for project_name in ("solo-a", "solo-b"):
+            pm.create(project_name, "")
+            db.add_project_member(project_name, target["id"], is_creator=True)
+
+        original_delete = pm.delete
+
+        def flaky_delete(project_name: str) -> bool:
+            if project_name == "solo-b":
+                raise RuntimeError("delete failed")
+            return original_delete(project_name)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch.object(pm, "delete", side_effect=flaky_delete):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        assert pm.get("solo-a") is not None
+        assert pm.get("solo-b") is not None
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo-a"))
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo-b"))
+
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    def test_delete_user_does_not_delete_solo_projects_if_final_user_delete_fails(self, tmp_path):
+        """Solo projects should remain intact if the final DELETE users step fails."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        pm.create("solo", "")
+        db.add_project_member("solo", target["id"], is_creator=True)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_manager", return_value=pm), \
+             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        assert pm.get("solo") is not None
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo"))
 
 
 # ===========================================================================
@@ -729,3 +922,32 @@ class TestPrivilegeEscalation:
         # Verify revoked
         resp = await client.get("/projects", headers=_auth(member))
         assert "rev_proj" not in {p["name"] for p in resp.json()}
+
+
+class TestRegisterRollback:
+    def test_register_rolls_back_created_user_when_invite_validation_errors(self):
+        class FakeDB:
+            def __init__(self):
+                self.created = []
+                self.deleted = []
+
+            def create_user(self, username, password):
+                self.created.append((username, password))
+                return {"id": 7, "username": username, "is_admin": False, "created_at": "now"}
+
+            def validate_and_use_invite_code(self, code, user_id):
+                raise RuntimeError("invite db boom")
+
+            def delete_user(self, user_id):
+                self.deleted.append(user_id)
+
+        db = FakeDB()
+        with patch("backend.auth.router.get_auth_db", return_value=db):
+            with pytest.raises(RuntimeError):
+                register.__wrapped__(
+                    RegisterRequest(username="alice", password="secret1", invite_code="INVITE"),
+                    request=MagicMock(),
+                )
+
+        assert db.created == [("alice", "secret1")]
+        assert db.deleted == [7]

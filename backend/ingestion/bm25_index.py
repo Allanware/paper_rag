@@ -40,6 +40,22 @@ class BM25Index:
         else:
             self._bm25 = None
 
+    def replace_all(self, ids: list[str], texts: list[str]):
+        """Replace the entire index with the given documents.
+
+        Unlike ``add()``, this discards any existing documents not in
+        *ids*, ensuring stale entries are removed from the persisted
+        state.
+        """
+        self._ids = list(ids)
+        self._docs = list(texts)
+        self._tokenized = [_tokenize(t) for t in texts]
+        # Mark all existing prefixes as deleted so _save merge won't
+        # bring back stale disk entries.
+        self._deleted_prefixes = {""}  # empty prefix matches everything
+        self._rebuild_bm25()
+        self._save()
+
     def add(self, ids: list[str], texts: list[str]):
         """Add documents to the index. Handles upserts (existing IDs replaced)."""
         existing = set(ids) & set(self._ids)

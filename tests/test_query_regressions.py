@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from pydantic import ValidationError
 
 from backend.models import SearchResult
 from backend.retrieval.router import QueryRequest, query
@@ -22,6 +23,11 @@ def _result(*, authors: str, title: str = "Paper", paper_id: str = "p1", score: 
 
 
 class TestQueryRegressions:
+    def test_query_request_rejects_negative_top_k(self):
+        """Negative top_k should be rejected at request-model validation."""
+        with pytest.raises(ValidationError):
+            QueryRequest(question="test?", top_k=-1)
+
     @pytest.mark.anyio
     async def test_query_verifier_failure_falls_back_to_unverified_answer(self):
         """Citation-verifier outages should not 500 the whole query pipeline."""

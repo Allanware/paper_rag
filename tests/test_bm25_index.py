@@ -2,6 +2,7 @@ import threading
 import time
 
 from backend.ingestion.bm25_index import BM25Index
+from backend.ingestion.store import DocumentStore
 
 
 def test_add_and_search():
@@ -107,3 +108,27 @@ def test_persisted_delete_by_prefix_removes_ids_from_disk(tmp_path):
 
     assert "p1::chunk0" not in ids
     assert "p2::chunk0" in ids
+
+
+def test_rebuild_bm25_index_removes_stale_persisted_ids(tmp_path):
+    path = tmp_path / "bm25.json"
+    idx = BM25Index(persist_path=path)
+    idx.add(["old::chunk0"], ["alpha beta"])
+
+    class FakeCollection:
+        def get(self, include=None):
+            return {"ids": ["new::chunk0"], "documents": ["gamma delta"]}
+
+    class FakeStore:
+        pass
+
+    store = FakeStore()
+    store._bm25 = idx
+    store._collection = FakeCollection()
+
+    DocumentStore.rebuild_bm25_index(store)
+
+    reloaded = BM25Index(persist_path=path)
+    ids = set(reloaded._ids)
+    assert "old::chunk0" not in ids
+    assert "new::chunk0" in ids

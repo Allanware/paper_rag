@@ -5,7 +5,7 @@ import logging
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.models import IngestionRecord
@@ -154,7 +154,11 @@ class MetadataDB:
         }
 
     def catalog_append(self, entry: dict) -> bool:
-        """INSERT OR IGNORE a catalog entry. Returns True if inserted."""
+        """Insert or update a catalog entry by DOI.
+
+        Returns True if a new row was inserted, False if an existing row
+        was updated (DOI already present).
+        """
         doi = entry.get("doi", "")
         if not doi:
             return False
@@ -162,10 +166,18 @@ class MetadataDB:
         now = entry.get("created_at", datetime.now(timezone.utc).isoformat())
         authors = json.dumps(entry.get("authors", []))
         with self._lock:
-            cur = self._conn.execute(
-                "INSERT OR IGNORE INTO catalog_papers "
+            existing = self._conn.execute(
+                "SELECT 1 FROM catalog_papers WHERE doi_lower = ?",
+                (doi_lower,),
+            ).fetchone()
+            self._conn.execute(
+                "INSERT INTO catalog_papers "
                 "(doi, doi_lower, title, year, journal, authors, source, author_position, pmid, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(doi_lower) DO UPDATE SET "
+                "title = excluded.title, year = excluded.year, journal = excluded.journal, "
+                "authors = excluded.authors, source = excluded.source, "
+                "author_position = excluded.author_position, pmid = excluded.pmid",
                 (
                     doi,
                     doi_lower,
@@ -180,7 +192,7 @@ class MetadataDB:
                 ),
             )
             self._conn.commit()
-        return cur.rowcount == 1
+        return existing is None
 
     def catalog_remove(self, doi: str) -> bool:
         doi_lower = doi.lower().strip()
@@ -252,10 +264,13 @@ class MetadataDB:
             )
             self._conn.commit()
 
+    _STALE_CLAIM_SECONDS = 3600  # 1 hour
+
     def log_try_claim(self, doi: str) -> bool:
         """Atomically claim a DOI for ingestion.
 
-        Returns True if claimed (no existing record, or existing failed record).
+        Returns True if claimed (no existing record, or existing failed record,
+        or stale in_progress claim older than 1 hour from a dead worker).
         Returns False if already claimed by another worker (in_progress) or
         already successfully ingested (success).
 
@@ -265,14 +280,17 @@ class MetadataDB:
         key = doi.lower().strip()
         if not key:
             return True  # no DOI to claim, allow ingestion
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        stale_cutoff = (now - timedelta(seconds=self._STALE_CLAIM_SECONDS)).isoformat()
+        now_iso = now.isoformat()
         with self._lock:
             cur = self._conn.execute(
                 "INSERT INTO ingestion_records (key, doi, status, timestamp) "
                 "VALUES (?, ?, 'in_progress', ?) "
                 "ON CONFLICT(key) DO UPDATE SET status = 'in_progress', timestamp = excluded.timestamp "
-                "WHERE ingestion_records.status = 'failed'",
-                (key, doi, now),
+                "WHERE ingestion_records.status = 'failed' "
+                "OR (ingestion_records.status = 'in_progress' AND ingestion_records.timestamp < ?)",
+                (key, doi, now_iso, stale_cutoff),
             )
             self._conn.commit()
         return cur.rowcount == 1
@@ -284,15 +302,23 @@ class MetadataDB:
         ingestion_records stays untouched (paper remains visible in
         _build_paper_list throughout).  Returns True if this caller
         won the lock, False if another force-reingest is already running.
+        Stale locks older than 1 hour are reclaimed (dead worker recovery).
         """
         key = doi.lower().strip()
         if not key:
             return True
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        stale_cutoff = (now - timedelta(seconds=self._STALE_CLAIM_SECONDS)).isoformat()
+        now_iso = now.isoformat()
         with self._lock:
+            # Delete stale lock first, then try to insert
+            self._conn.execute(
+                "DELETE FROM force_locks WHERE doi_lower = ? AND claimed_at < ?",
+                (key, stale_cutoff),
+            )
             cur = self._conn.execute(
                 "INSERT OR IGNORE INTO force_locks (doi_lower, claimed_at) VALUES (?, ?)",
-                (key, now),
+                (key, now_iso),
             )
             self._conn.commit()
         return cur.rowcount == 1
@@ -352,9 +378,12 @@ class MetadataDB:
         authors = json.dumps(paper.get("authors", []))
         with self._lock:
             self._conn.execute(
-                "INSERT OR IGNORE INTO project_papers "
+                "INSERT INTO project_papers "
                 "(project, doi, doi_lower, title, year, journal, authors, source) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(project, doi_lower) DO UPDATE SET "
+                "title = excluded.title, year = excluded.year, journal = excluded.journal, "
+                "authors = excluded.authors, source = excluded.source",
                 (
                     project,
                     doi,

@@ -306,5 +306,7 @@ class DocumentStore:
         if self._bm25 is None:
             return
         all_data = self._collection.get(include=["documents"])
-        if all_data["ids"]:
-            self._bm25.add(all_data["ids"], all_data["documents"])
+        self._bm25.replace_all(
+            all_data["ids"] or [],
+            all_data["documents"] or [],
+        )

@@ -207,8 +207,17 @@ async def remove_member(name: str, user_id: int, new_creator_id: int | None = No
         db.remove_project_member(name, user_id)
         members = db.list_project_members(name)
         if members:
-            chosen = next((m for m in members if m["id"] == new_creator_id), None) if new_creator_id else None
-            new_creator = chosen or members[0]
+            # Validate new_creator_id if provided
+            if new_creator_id is not None:
+                chosen = next((m for m in members if m["id"] == new_creator_id), None)
+                if chosen is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Requested new creator {new_creator_id} is not a member of this project",
+                    )
+                new_creator = chosen
+            else:
+                new_creator = members[0]
             db.transfer_creator(name, new_creator["id"])
             return {"removed": user_id, "new_creator": new_creator["username"]}
         else:
@@ -218,5 +227,8 @@ async def remove_member(name: str, user_id: int, new_creator_id: int | None = No
             db.delete_project_members(name)
             return {"removed": user_id, "project_deleted": True, "deleted_papers": deleted_papers}
 
+    # Non-creator removal: verify they are actually a member
+    if not db.is_project_member(name, user_id):
+        raise HTTPException(status_code=404, detail=f"User {user_id} is not a member of this project")
     db.remove_project_member(name, user_id)
     return {"removed": user_id}

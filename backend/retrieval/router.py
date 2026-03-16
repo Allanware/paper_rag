@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import logging
 
@@ -24,7 +24,7 @@ class QueryRequest(BaseModel):
     question: str
     project: str | None = None
     core_only: bool = False
-    top_k: int = 10
+    top_k: int = Field(default=10, ge=1)
 
 
 _REFS_HEADING_RE = re.compile(

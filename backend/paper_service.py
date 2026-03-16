@@ -401,11 +401,12 @@ class PaperService:
     def cleanup_force_old_paper(
         self, result: IngestResult, ctx: _ForceContext | None, scope: PaperScope,
     ) -> None:
-        """After routing succeeds, clean up the old paper's metadata and chunks.
+        """After routing succeeds, clean up the old paper's chunks and metadata.
 
-        Removes old metadata only from locations the old paper occupied
-        that were NOT just overwritten by the new paper's routing (which
-        deduplicates by DOI).
+        Chunks first (irreversible), then metadata.  If chunk deletion
+        fails, metadata stays intact and the warning tells the user.
+        Metadata removal is scoped: only locations the old paper occupied
+        that were NOT overwritten by the new paper's routing are cleaned.
         """
         if not ctx:
             return
@@ -413,16 +414,14 @@ class PaperService:
         new_project = scope.name if isinstance(scope, ProjectScope) else None
         new_is_core = isinstance(scope, CoreScope)
         try:
-            # Remove old catalog entry only if new paper didn't go to core
-            # (if it did, catalog.append already overwrote by DOI dedup)
+            # Chunks first (irreversible) — if this fails, metadata stays intact
+            self.store.delete_paper(ctx.old_paper_id)
+            # Then metadata cleanup (only non-overwritten locations)
             if CORE_MARKER in ctx.old_projects and not new_is_core:
                 self.catalog.remove(doi)
-            # Remove old project entries only if new paper didn't go to the same project
-            # (if it did, pm.add_paper already overwrote by DOI dedup)
             for proj in ctx.old_projects:
                 if proj != CORE_MARKER and proj != new_project:
                     self.pm.remove_paper(proj, doi)
-            self.store.delete_paper(ctx.old_paper_id)
             logger.info("Force re-ingest: removed old paper %s (DOI: %s)", ctx.old_paper_id, doi)
         except Exception as e:
             logger.error("Force re-ingest cleanup failed for %s: %s", doi, e)
@@ -603,6 +602,20 @@ class PaperService:
                 message=f"Paper with DOI {doi} already exists.",
             )
 
+        elif existing and not log_entry:
+            # Chunks in store but no log entry — orphaned from a prior
+            # ingest whose success-log write failed.  Block re-ingestion
+            # to prevent duplicate chunks.
+            return DuplicateResult(
+                paper_id=existing["paper_id"],
+                title=existing.get("paper_title", ""),
+                chunks=existing.get("chunk_count", 0),
+                message=(
+                    f"Paper with DOI {doi} has stored chunks from a previous "
+                    f"incomplete ingestion. Remove it first or use force=true."
+                ),
+            )
+
         return None
 
     def _build_catalog_entry_from_ingest(self, result: IngestResult) -> dict | None:
@@ -728,6 +741,8 @@ class PaperService:
             p = existing
             projects = p.get("projects", [])
             if projects == [name]:
+                # Chunks first (irreversible), then metadata cleanup.
+                # If chunk deletion fails, metadata stays intact.
                 self.store.delete_paper(p["paper_id"])
                 pdoi = p.get("paper_doi", "")
                 if pdoi:
@@ -768,13 +783,28 @@ class PaperService:
         self._authorize_delete(paper_projects, project, user, is_shared, non_core_projects, locations)
 
         # Scoped removal: remove paper from a specific project only (when truly shared)
-        # Metadata first (pm.remove_paper), then store tag — if metadata
-        # fails the store tag stays intact and the paper remains accessible.
+        # Metadata first (pm.remove_paper), then store tag.  If the store
+        # update fails, roll back the metadata removal so both stay consistent.
         if project and is_shared:
             if project not in non_core_projects:
                 raise HTTPException(status_code=404, detail=f"Paper not found in project '{project}'")
+            # Snapshot the entry for rollback before removing
+            project_papers = self.pm.get_papers(project)
+            old_entry = next(
+                (p for p in project_papers if (p.get("doi") or "").lower().strip() == paper_doi.lower().strip()),
+                None,
+            )
             self.pm.remove_paper(project, paper_doi)
-            self.store.remove_project_from_paper(paper_id, project)
+            try:
+                self.store.remove_project_from_paper(paper_id, project)
+            except Exception:
+                # Roll back: re-add the project metadata entry
+                if old_entry:
+                    try:
+                        self.pm.add_paper(project, old_entry)
+                    except Exception as rb_err:
+                        logger.error("Rollback pm.add_paper(%s) failed: %s", project, rb_err)
+                raise
             return ScopedRemoveResult(paper_id=paper_id, removed_from=project)
 
         # Single-location paper: full delete

@@ -36,6 +36,302 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
 
 class TestProjectRegressions:
     @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_remove_creator_transfer_failure_does_not_strip_creator_first(self, tmp_path):
+        """Creator removal should not leave the project creatorless if reassignment fails."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch.object(db, "transfer_creator", side_effect=RuntimeError("transfer failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    None,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_remove_last_creator_does_not_leave_project_creatorless_if_delete_fails(self, tmp_path):
+        """Deleting the last creator/member should not remove them before project deletion succeeds."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    None,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    async def test_remove_member_rejects_user_who_is_not_in_project(self, tmp_path):
+        """Member removal should not report success for a user who was never in the project."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        outsider = db.create_user("outsider", "secretpw")
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch.object(db, "is_project_creator", return_value=False):
+            with pytest.raises(HTTPException) as excinfo:
+                await remove_member(
+                    "proj",
+                    outsider["id"],
+                    None,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code == 404
+        assert "member" in excinfo.value.detail.lower()
+
+    @pytest.mark.anyio
+    async def test_remove_creator_rejects_invalid_requested_new_creator(self, tmp_path):
+        """If new_creator_id is provided for creator removal, it should be honored or rejected."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None):
+            with pytest.raises(HTTPException) as excinfo:
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    999999,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code == 400
+        assert "new creator" in excinfo.value.detail.lower()
+
+    @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_transfer_creator_does_not_change_owner_if_creator_leave_step_fails(self, tmp_path):
+        """Transfer endpoint should not commit the new creator if removing the old creator fails."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
+            with pytest.raises(RuntimeError):
+                await transfer_creator(
+                    "proj",
+                    TransferCreatorRequest(new_creator_id=member["id"]),
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    async def test_remove_creator_does_not_change_owner_if_creator_leave_step_fails(self, tmp_path):
+        """Admin creator-removal path should not commit the new creator if removing the old creator fails."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    member["id"],
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_delete_project_does_not_drop_project_before_membership_cleanup_succeeds(self, tmp_path):
+        """Project deletion should not remove the project directory before membership cleanup succeeds."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "delete_project_members", side_effect=RuntimeError("member cleanup failed")):
+            with pytest.raises(RuntimeError):
+                await delete_project(
+                    "proj",
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    async def test_delete_project_does_not_delete_memberships_before_project_delete_succeeds(self, tmp_path):
+        """Project deletion should not clear memberships if the filesystem delete aborts."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+            with pytest.raises(RuntimeError):
+                await delete_project(
+                    "proj",
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_remove_last_creator_does_not_drop_project_before_membership_cleanup_succeeds(self, tmp_path):
+        """Last-member removal should not delete the project before membership cleanup succeeds."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch.object(db, "delete_project_members", side_effect=RuntimeError("member cleanup failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    None,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
+    async def test_remove_last_creator_does_not_delete_memberships_before_project_delete_succeeds(self, tmp_path):
+        """Last-member removal should not clear memberships if project deletion aborts."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router.get_project_manager", return_value=pm), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    None,
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
     async def test_create_project_rolls_back_if_creator_membership_insert_fails(self, tmp_path):
         """Project creation must not leave an orphaned project on partial failure."""
         from backend.management.projects import ProjectManager

@@ -112,7 +112,10 @@ async def parse_bib(
             raise HTTPException(status_code=413, detail="File too large. Maximum .bib size is 1 MB.")
         chunks.append(chunk)
     content = b"".join(chunks).decode("utf-8", errors="replace")
-    bib_db = bibtexparser.loads(content)
+    try:
+        bib_db = bibtexparser.loads(content)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to parse .bib file: {e}")
 
     entries: list[dict] = []
     for entry in bib_db.entries:

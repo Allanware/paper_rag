@@ -477,3 +477,210 @@ class TestForceReingestSecurity:
         assert service._force_ctx.old_log_entry is not None
         assert service._force_ctx.old_log_entry["paper_id"] == "old-paper-id"
         assert service._force_ctx.old_log_entry["status"] == "success"
+
+    @pytest.mark.anyio
+    async def test_force_reingest_same_core_scope_refreshes_catalog_metadata(self, tmp_path):
+        """Force-replacing a core paper in place should update the visible core metadata."""
+        from backend.ingestion.catalog import PaperCatalog
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.metadata_db import MetadataDB
+        from backend.models import CoreScope
+
+        class FakeStore:
+            def __init__(self):
+                self._papers = {
+                    "old-paper": {
+                        "paper_id": "old-paper",
+                        "paper_title": "Old Title",
+                        "paper_authors": "Old Author, 2020",
+                        "paper_year": 2020,
+                        "paper_doi": "10.1234/force-core-refresh",
+                        "paper_journal": "OldJ",
+                        "projects": [CORE_MARKER],
+                        "chunk_count": 1,
+                    }
+                }
+
+            def find_paper_by_doi(self, doi):
+                for paper in self._papers.values():
+                    if paper["paper_doi"] == doi:
+                        return paper
+                return None
+
+            def add_chunks(self, _texts, metadatas):
+                meta = metadatas[0]
+                self._papers[meta.paper_id] = {
+                    "paper_id": meta.paper_id,
+                    "paper_title": meta.paper_title,
+                    "paper_authors": meta.paper_authors,
+                    "paper_year": meta.paper_year,
+                    "paper_doi": meta.paper_doi,
+                    "paper_journal": meta.paper_journal,
+                    "projects": list(meta.projects),
+                    "chunk_count": len(metadatas),
+                }
+                return [f"{meta.paper_id}::chunk{i}" for i, _ in enumerate(metadatas)]
+
+            def delete_paper(self, paper_id):
+                return 1 if self._papers.pop(paper_id, None) else 0
+
+        pdf = tmp_path / "force-core-refresh.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        catalog = PaperCatalog(db)
+        log = IngestionLog(db)
+        catalog.append({
+            "doi": "10.1234/force-core-refresh",
+            "title": "Old Title",
+            "year": 2020,
+            "journal": "OldJ",
+            "authors": ["Old Author"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi="10.1234/force-core-refresh",
+            paper_id="old-paper",
+            status="success",
+            chunk_count=1,
+            title="Old Title",
+            filename="old.pdf",
+        ))
+
+        service = PaperService(
+            store=FakeStore(),
+            log=log,
+            catalog=catalog,
+            pm=MagicMock(),
+            auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/force-core-refresh", "New Title")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": "10.1234/force-core-refresh",
+                     "title": "New Title",
+                     "authors": ["New Author"],
+                     "year": 2025,
+                     "journal": "NewJ",
+                 },
+             ):
+            result = await service.ingest_and_route(
+                pdf,
+                CoreScope(),
+                doi="10.1234/force-core-refresh",
+                force=True,
+            )
+
+        assert isinstance(result, IngestResult)
+        entry = catalog.get_by_doi("10.1234/force-core-refresh")
+        assert entry is not None
+        assert entry["title"] == "New Title"
+        assert entry["year"] == 2025
+        assert entry["journal"] == "NewJ"
+
+    @pytest.mark.anyio
+    async def test_force_reingest_same_project_scope_refreshes_project_metadata(self, tmp_path):
+        """Force-replacing a project paper in place should update the visible project metadata."""
+        from backend.ingestion.ingestion_log import IngestionLog
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+        from backend.models import ProjectScope
+
+        class FakeStore:
+            def __init__(self):
+                self._papers = {
+                    "old-paper": {
+                        "paper_id": "old-paper",
+                        "paper_title": "Old Title",
+                        "paper_authors": "Old Author, 2020",
+                        "paper_year": 2020,
+                        "paper_doi": "10.1234/force-proj-refresh",
+                        "paper_journal": "OldJ",
+                        "projects": ["proj-a"],
+                        "chunk_count": 1,
+                    }
+                }
+
+            def find_paper_by_doi(self, doi):
+                for paper in self._papers.values():
+                    if paper["paper_doi"] == doi:
+                        return paper
+                return None
+
+            def add_chunks(self, _texts, metadatas):
+                meta = metadatas[0]
+                self._papers[meta.paper_id] = {
+                    "paper_id": meta.paper_id,
+                    "paper_title": meta.paper_title,
+                    "paper_authors": meta.paper_authors,
+                    "paper_year": meta.paper_year,
+                    "paper_doi": meta.paper_doi,
+                    "paper_journal": meta.paper_journal,
+                    "projects": list(meta.projects),
+                    "chunk_count": len(metadatas),
+                }
+                return [f"{meta.paper_id}::chunk{i}" for i, _ in enumerate(metadatas)]
+
+            def delete_paper(self, paper_id):
+                return 1 if self._papers.pop(paper_id, None) else 0
+
+        pdf = tmp_path / "force-proj-refresh.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        db = MetadataDB(tmp_path / "metadata.db")
+        log = IngestionLog(db)
+        pm = ProjectManager(tmp_path / "projects", db)
+        pm.create("proj-a", "")
+        pm.add_paper("proj-a", {
+            "doi": "10.1234/force-proj-refresh",
+            "title": "Old Title",
+            "year": 2020,
+            "journal": "OldJ",
+            "authors": ["Old Author"],
+            "source": "manual",
+        })
+        log.record(IngestionRecord(
+            doi="10.1234/force-proj-refresh",
+            paper_id="old-paper",
+            status="success",
+            chunk_count=1,
+            title="Old Title",
+            filename="old.pdf",
+        ))
+
+        service = PaperService(
+            store=FakeStore(),
+            log=log,
+            catalog=MagicMock(),
+            pm=pm,
+            auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/force-proj-refresh", "New Title")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": "10.1234/force-proj-refresh",
+                     "title": "New Title",
+                     "authors": ["New Author"],
+                     "year": 2025,
+                     "journal": "NewJ",
+                 },
+             ):
+            result = await service.ingest_and_route(
+                pdf,
+                ProjectScope("proj-a"),
+                doi="10.1234/force-proj-refresh",
+                force=True,
+            )
+
+        assert isinstance(result, IngestResult)
+        papers = pm.get_papers("proj-a")
+        assert len(papers) == 1
+        assert papers[0]["title"] == "New Title"
+        assert papers[0]["year"] == 2025
+        assert papers[0]["journal"] == "NewJ"

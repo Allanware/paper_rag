@@ -32,8 +32,12 @@ def register(req: RegisterRequest, request: Request):
         user = db.create_user(req.username, req.password)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
-    if not db.validate_and_use_invite_code(req.invite_code, user["id"]):
-        # Roll back the user creation
+    try:
+        invite_valid = db.validate_and_use_invite_code(req.invite_code, user["id"])
+    except Exception:
+        db.delete_user(user["id"])
+        raise
+    if not invite_valid:
         db.delete_user(user["id"])
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or already used invite code")
     token = create_token(

@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from backend.models import (
     DuplicateResult,
     IngestResult,
     IngestionError,
+    IngestionRecord,
     MovedToCoreResult,
     ProjectScope,
     SharedResult,
@@ -297,3 +299,43 @@ async def test_concurrent_ingest_rejects_second_claimant_before_expensive_work(t
     assert final_record is not None
     assert final_record["status"] == "success"
     assert final_record["paper_id"] == first_result.paper_id
+
+
+def test_stale_in_progress_claim_can_be_reclaimed(tmp_path):
+    """A stale in_progress claim should be reclaimable after worker death."""
+    db = MetadataDB(tmp_path / "metadata.db")
+    log = IngestionLog(db)
+    log.record(IngestionRecord(
+        doi="10.1234/stuck-claim",
+        paper_id="",
+        status="in_progress",
+        chunk_count=0,
+        title="",
+        filename="",
+    ))
+    stale_time = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    with db._lock:
+        db._conn.execute(
+            "UPDATE ingestion_records SET timestamp = ? WHERE key = ?",
+            (stale_time, "10.1234/stuck-claim"),
+        )
+        db._conn.commit()
+
+    assert log.try_claim("10.1234/stuck-claim") is True
+
+
+def test_stale_force_lock_can_be_reclaimed(tmp_path):
+    """A stale force lock should be reclaimable after worker death."""
+    db = MetadataDB(tmp_path / "metadata.db")
+    log = IngestionLog(db)
+
+    assert log.force_claim("10.1234/stuck-force") is True
+    stale_time = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    with db._lock:
+        db._conn.execute(
+            "UPDATE force_locks SET claimed_at = ? WHERE doi_lower = ?",
+            (stale_time, "10.1234/stuck-force"),
+        )
+        db._conn.commit()
+
+    assert log.force_claim("10.1234/stuck-force") is True
