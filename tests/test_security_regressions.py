@@ -219,7 +219,7 @@ class TestDeleteUserProjectCleanup:
 
         assert resp.status_code == 200
         assert "orphan-proj" in resp.json()["deleted_projects"]
-        mock_cleanup.assert_called_once_with("orphan-proj")
+        mock_cleanup.assert_called_once_with("orphan-proj", paper_dois=[])
 
     @pytest.mark.anyio
     async def test_delete_user_with_shared_project_transfers_not_cleans(self, client):
@@ -519,7 +519,7 @@ class TestKickLastMemberCleanup:
         assert resp.status_code == 200
         assert resp.json()["project_deleted"] is True
         assert resp.json()["deleted_papers"] == 2
-        mock_cleanup.assert_called_once_with("kickclean-proj")
+        mock_cleanup.assert_called_once_with("kickclean-proj", paper_dois=[])
 
 
 # ===========================================================================

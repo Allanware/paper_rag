@@ -28,27 +28,56 @@ class ProjectLifecycleService:
     # ------------------------------------------------------------------
 
     def delete_project(self, name: str) -> dict:
-        """Delete a project atomically.
+        """Delete a project atomically with post-commit garbage collection.
 
-        Sequence: paper cleanup -> snapshot members -> delete members (reversible)
-        -> pm.delete (irreversible, last). Rollback members if pm.delete fails.
+        Pre-commit (all reversible):
+          1. Snapshot DOIs + members
+          2. Delete members (reversible via restore)
+          3. Stage directory rename (reversible via rollback_delete)
+          4. Delete papers metadata from DB
+
+        Post-commit (best-effort, irreversible):
+          5. cleanup_project_papers — Chroma, BM25, log, PDFs
+          6. commit_delete — remove staged directory
         """
-        deleted_papers = self.paper_service.cleanup_project_papers(name)
-
-        snapshot = [
+        # 1. Snapshot before any mutations
+        paper_dois = self.pm.get_paper_dois(name)
+        member_snapshot = [
             {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
             for m in self.db.list_project_members(name)
         ]
 
+        # 2-4. Pre-commit mutations (all reversible)
+        staged = None
         self.db.delete_project_members(name)
-
         try:
-            deleted = self.pm.delete(name)
+            staged = self.pm.stage_delete(name)
+            self.pm.delete_papers_metadata(name)
         except Exception:
-            self.db.restore_project_members(snapshot)
+            if staged:
+                self.pm.rollback_delete(name, staged)
+            self.db.restore_project_members(member_snapshot)
             raise
 
-        return {"deleted": deleted, "deleted_papers": deleted_papers}
+        # --- point of no return ---
+
+        # 5. Post-commit: cleanup paper artifacts (best-effort)
+        deleted_papers = 0
+        try:
+            deleted_papers = self.paper_service.cleanup_project_papers(
+                name, paper_dois=paper_dois,
+            )
+        except Exception as e:
+            logger.error("Post-commit paper cleanup for %s failed: %s", name, e)
+
+        # 6. Post-commit: remove staged directory (best-effort)
+        if staged:
+            try:
+                self.pm.commit_delete(staged)
+            except Exception as e:
+                logger.error("Commit staged delete for %s failed: %s", name, e)
+
+        return {"deleted": True, "deleted_papers": deleted_papers}
 
     # ------------------------------------------------------------------
     # remove_member
@@ -135,8 +164,10 @@ class ProjectLifecycleService:
         """Delete a user atomically with full rollback on failure.
 
         Phase 1: Plan — classify projects into transfers and solo_projects.
-        Phase 2: Execute all mutations in one try block with rollback tracking.
-        Phase 3: Commit staged deletes (best-effort, post user deletion).
+        Phase 2: Execute all reversible mutations with rollback tracking.
+          - Paper cleanup is NOT run here (irreversible).
+        Phase 3: Post-commit garbage collection (best-effort, irreversible).
+          - cleanup_project_papers + commit_delete for each solo project.
         """
         # Phase 1: Plan
         transfers: list[dict] = []  # {"project_name", "new_creator_id"}
@@ -150,9 +181,9 @@ class ProjectLifecycleService:
             else:
                 solo_projects.append(project_name)
 
-        # Phase 2: Execute with rollback tracking
+        # Phase 2: Execute with rollback tracking (all reversible)
         completed_transfers: list[dict] = []  # for rollback
-        solo_snapshots: list[dict] = []  # {"name", "members_snapshot", "staged_path"}
+        solo_snapshots: list[dict] = []  # {"name", "paper_dois", "members_snapshot", "staged_path"}
         deleted_projects: list[str] = []
 
         try:
@@ -161,24 +192,28 @@ class ProjectLifecycleService:
                 self.db.transfer_creator(t["project_name"], t["new_creator_id"])
                 completed_transfers.append(t)
 
-            # 2b: For each solo project
+            # 2b: For each solo project — snapshot, then reversible mutations only
             for name in solo_projects:
+                paper_dois = self.pm.get_paper_dois(name)
                 snapshot = [
                     {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
                     for m in self.db.list_project_members(name)
                 ]
-                # Track immediately for rollback before any mutations
-                entry = {"name": name, "members_snapshot": snapshot, "staged_path": None}
+                entry = {
+                    "name": name,
+                    "paper_dois": paper_dois,
+                    "members_snapshot": snapshot,
+                    "staged_path": None,
+                }
                 solo_snapshots.append(entry)
 
-                self.paper_service.cleanup_project_papers(name)
                 self.db.delete_project_members(name)
                 staged = self.pm.stage_delete(name)
                 entry["staged_path"] = staged
                 self.pm.delete_papers_metadata(name)
                 deleted_projects.append(name)
 
-            # 2c: Final irreversible step
+            # 2c: Final pre-commit irreversible step
             self.db.delete_user(user_id)
 
         except Exception:
@@ -197,8 +232,14 @@ class ProjectLifecycleService:
 
             raise
 
-        # Phase 3: Commit staged deletes (best-effort)
+        # Phase 3: Post-commit garbage collection (best-effort, irreversible)
         for s in solo_snapshots:
+            try:
+                self.paper_service.cleanup_project_papers(
+                    s["name"], paper_dois=s["paper_dois"],
+                )
+            except Exception as e:
+                logger.error("Post-commit paper cleanup for %s failed: %s", s["name"], e)
             if s["staged_path"]:
                 try:
                     self.pm.commit_delete(s["staged_path"])

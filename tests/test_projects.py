@@ -30,10 +30,10 @@ def test_create_duplicate_raises(tmp_path):
         pm.create("proj")
 
 
-def test_delete(tmp_path):
+def test_delete_directory(tmp_path):
     pm = _make_pm(tmp_path)
     pm.create("proj")
-    pm.delete("proj")
+    pm.delete_directory("proj")
     assert len(pm.list_all()) == 0
     assert not (tmp_path / "projects" / "proj").exists()
 
@@ -111,12 +111,13 @@ def test_remove_paper_from_all(tmp_path):
     assert pm.get_paper_dois("proj2") == []
 
 
-def test_delete_cleans_up_papers(tmp_path):
+def test_delete_papers_metadata_cleans_up_papers(tmp_path):
     pm = _make_pm(tmp_path)
     pm.create("proj")
     pm.add_paper("proj", {"doi": "10.1/a", "title": "A"})
     pm.add_paper("proj", {"doi": "10.1/b", "title": "B"})
-    pm.delete("proj")
+    pm.delete_papers_metadata("proj")
+    pm.delete_directory("proj")
     # Re-create the project — papers should be gone from SQLite
     pm.create("proj")
     assert pm.get_paper_dois("proj") == []

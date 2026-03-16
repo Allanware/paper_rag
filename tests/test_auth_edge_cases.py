@@ -244,8 +244,8 @@ class TestLoginRegistrationEdges:
 
 
 class TestDeleteUserRollback:
-    def test_delete_user_does_not_partially_transfer_projects_when_later_cleanup_fails(self, tmp_path):
-        """User deletion should not mutate earlier owned projects if a later project cleanup aborts."""
+    def test_delete_user_does_not_partially_transfer_projects_when_later_stage_delete_fails(self, tmp_path):
+        """User deletion should not mutate earlier owned projects if a solo project stage_delete aborts."""
         from backend.ingestion.dependencies import reset
         from backend.management.projects import ProjectManager
         from backend.metadata_db import MetadataDB
@@ -263,15 +263,18 @@ class TestDeleteUserRollback:
         db.add_project_member("proj-b", target["id"], is_creator=True)
 
         mock_ps = MagicMock()
-        def cleanup(name: str) -> int:
-            if name == "proj-b":
-                raise RuntimeError("cleanup failed")
-            return 0
-        mock_ps.cleanup_project_papers.side_effect = cleanup
+        mock_ps.cleanup_project_papers.return_value = 0
         service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
 
+        original_stage = pm.stage_delete
+        def flaky_stage(name: str):
+            if name == "proj-b":
+                raise RuntimeError("stage delete failed")
+            return original_stage(name)
+
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_service", return_value=service):
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(pm, "stage_delete", side_effect=flaky_stage):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
 

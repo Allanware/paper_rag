@@ -725,14 +725,19 @@ class PaperService:
     # Project paper cleanup (from management/router.py)
     # ------------------------------------------------------------------
 
-    def cleanup_project_papers(self, name: str) -> int:
+    def cleanup_project_papers(self, name: str, *, paper_dois: list[str] | None = None) -> int:
         """Remove store/log/PDF artifacts for papers belonging to a project.
 
         For papers exclusive to this project, performs a full delete (Chroma, BM25,
         ingestion log, raw PDF).  For shared papers, just removes the project tag.
         Returns the number of papers fully deleted.
+
+        If *paper_dois* is provided, uses that list instead of reading from the
+        project_papers table (useful when metadata has already been deleted).
         """
-        project_dois = self.pm.get_paper_dois(name)
+        if paper_dois is None:
+            paper_dois = self.pm.get_paper_dois(name)
+        project_dois = paper_dois
         deleted_papers = 0
         for doi in project_dois:
             existing = self.store.find_paper_by_doi(doi)

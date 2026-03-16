@@ -90,7 +90,7 @@ class TestProjectRegressions:
         with patch("backend.management.router.get_auth_db", return_value=db), \
              patch("backend.management.router._require_project_exists", return_value=None), \
              patch("backend.management.router.get_project_service", return_value=service), \
-             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+             patch.object(pm, "stage_delete", side_effect=RuntimeError("stage delete failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
                     "proj",
@@ -262,7 +262,7 @@ class TestProjectRegressions:
 
     @pytest.mark.anyio
     async def test_delete_project_does_not_delete_memberships_before_project_delete_succeeds(self, tmp_path):
-        """Project deletion should not clear memberships if the filesystem delete aborts."""
+        """Project deletion should not clear memberships if the filesystem staging aborts."""
         from backend.management.projects import ProjectManager
         from backend.metadata_db import MetadataDB
 
@@ -280,7 +280,7 @@ class TestProjectRegressions:
         with patch("backend.management.router.get_auth_db", return_value=db), \
              patch("backend.management.router._require_project_exists", return_value=None), \
              patch("backend.management.router.get_project_service", return_value=service), \
-             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+             patch.object(pm, "stage_delete", side_effect=RuntimeError("stage delete failed")):
             with pytest.raises(RuntimeError):
                 await delete_project(
                     "proj",
@@ -326,7 +326,7 @@ class TestProjectRegressions:
 
     @pytest.mark.anyio
     async def test_remove_last_creator_does_not_delete_memberships_before_project_delete_succeeds(self, tmp_path):
-        """Last-member removal should not clear memberships if project deletion aborts."""
+        """Last-member removal should not clear memberships if project staging aborts."""
         from backend.management.projects import ProjectManager
         from backend.metadata_db import MetadataDB
 
@@ -344,7 +344,7 @@ class TestProjectRegressions:
         with patch("backend.management.router.get_auth_db", return_value=db), \
              patch("backend.management.router._require_project_exists", return_value=None), \
              patch("backend.management.router.get_project_service", return_value=service), \
-             patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
+             patch.object(pm, "stage_delete", side_effect=RuntimeError("stage delete failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
                     "proj",

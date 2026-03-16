@@ -45,11 +45,6 @@ def _build_paper_list(
     return get_paper_service().list_papers(project=project, scope=scope)
 
 
-def cleanup_project_papers(name: str) -> int:
-    """Delegates to PaperService.cleanup_project_papers."""
-    return get_paper_service().cleanup_project_papers(name)
-
-
 # ---------------------------------------------------------------------------
 # Project endpoints
 # ---------------------------------------------------------------------------
@@ -77,7 +72,7 @@ async def create_project(req: CreateProjectRequest, user: dict = Depends(get_cur
     try:
         db.add_project_member(req.name, user["sub"], is_creator=True)
     except Exception:
-        pm.delete(req.name)
+        pm.delete_directory(req.name)
         raise
     return result
 

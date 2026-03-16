@@ -51,14 +51,6 @@ class ProjectManager:
         except (json.JSONDecodeError, OSError):
             return None
 
-    def delete(self, name: str) -> bool:
-        self._db.project_delete_all_papers(name)
-        project_dir = self._dir / name
-        if project_dir.exists():
-            shutil.rmtree(project_dir)
-            return True
-        return False
-
     def delete_directory(self, name: str) -> bool:
         """Delete only the filesystem directory. No metadata side effects."""
         project_dir = self._dir / name
