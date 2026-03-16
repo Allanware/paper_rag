@@ -83,3 +83,25 @@ async def test_invalid_content_length_header_returns_400(monkeypatch):
     assert response.status_code == 400
     assert not called
     assert b"content-length" in response.body.lower()
+
+
+@pytest.mark.anyio
+async def test_headerless_request_is_not_prebuffered_into_request_body(monkeypatch):
+    import backend.main
+
+    monkeypatch.setattr(backend.main, "MAX_CONTENT_LENGTH", 100)
+    request = _make_request(
+        body_chunks=[b"abc", b"def"],
+        headers=[(b"content-type", b"application/json")],
+    )
+
+    async def call_next(req: Request):
+        assert not hasattr(req, "_body")
+        chunks = []
+        async for chunk in req.stream():
+            chunks.append(chunk)
+        return JSONResponse({"len": len(b"".join(chunks))})
+
+    response = await backend.main.reject_oversized_requests(request, call_next)
+
+    assert response.status_code == 200

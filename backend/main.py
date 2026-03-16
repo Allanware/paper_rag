@@ -85,18 +85,42 @@ async def reject_oversized_requests(request: Request, call_next) -> Response:
             )
     elif request.method in ("POST", "PUT", "PATCH"):
         # No Content-Length header (chunked transfer or missing).
-        # Read the body with a size cap so oversized payloads are rejected
-        # before they reach route handlers.
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > MAX_CONTENT_LENGTH:
-                return JSONResponse(
-                    status_code=413,
-                    content={"detail": "Request body too large."},
-                )
-        # Stash the buffered body so downstream handlers can read it.
-        request._body = bytes(body)
+        # Stream chunks to check the total size without buffering the
+        # entire body into request._body.  If within the limit, replay
+        # the already-read chunks via a patched receive callable so
+        # downstream handlers can stream or read as usual.
+        read_chunks: list[bytes] = []
+        total = 0
+        oversized = False
+        while True:
+            message = await request._receive()
+            chunk = message.get("body", b"")
+            read_chunks.append(chunk)
+            total += len(chunk)
+            if total > MAX_CONTENT_LENGTH:
+                oversized = True
+                break
+            if not message.get("more_body", False):
+                break
+        if oversized:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "Request body too large."},
+            )
+        # Replay already-read chunks for downstream handlers
+        replay_queue = list(read_chunks)
+
+        async def _patched_receive():
+            if replay_queue:
+                chunk = replay_queue.pop(0)
+                return {
+                    "type": "http.request",
+                    "body": chunk,
+                    "more_body": bool(replay_queue),
+                }
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        request._receive = _patched_receive
     return await call_next(request)
 
 
