@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile
 
 from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_project_manager, reset
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import add_by_doi, upload_pdf
+from backend.ingestion.router import DoiRequest, add_by_doi, upload_pdf
 from backend.management.router import _build_paper_list
 from backend.models import CORE_MARKER, IngestResult, DuplicateResult, IngestionRecord
 from backend.paper_service import PaperService
@@ -170,7 +170,7 @@ class TestForceReingestSecurity:
              ):
             with pytest.raises(HTTPException) as excinfo:
                 await add_by_doi(
-                    {"doi": "10.1234/force", "project": "force-proj", "force": True},
+                    DoiRequest(doi="10.1234/force", project="force-proj", force=True),
                     user={"sub": 7, "username": "member", "is_admin": False},
                 )
 
@@ -236,7 +236,7 @@ class TestForceReingestSecurity:
                  },
              ):
             result = await add_by_doi(
-                {"doi": doi, "project": "force-proj", "force": True},
+                DoiRequest(doi=doi, project="force-proj", force=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -336,7 +336,7 @@ class TestForceReingestSecurity:
                  side_effect=AssertionError("fetch should not run"),
              ):
             result = await add_by_doi(
-                {"doi": "10.1234/existing", "project": "proj-x"},
+                DoiRequest(doi="10.1234/existing", project="proj-x"),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -348,7 +348,7 @@ class TestForceReingestSecurity:
     async def test_add_by_doi_rejects_core_and_project_together(self):
         with pytest.raises(HTTPException) as excinfo:
             await add_by_doi(
-                {"doi": "10.1234/mixed", "project": "proj", "core": True},
+                DoiRequest(doi="10.1234/mixed", project="proj", core=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -408,7 +408,7 @@ class TestForceReingestSecurity:
                  },
              ):
             result = await add_by_doi(
-                {"doi": doi},
+                DoiRequest(doi=doi),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 

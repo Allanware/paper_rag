@@ -9,7 +9,7 @@ from fastapi import HTTPException
 import backend.config
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import add_by_doi, parse_bib, upload_pdf
+from backend.ingestion.router import DoiRequest, add_by_doi, parse_bib, upload_pdf
 from backend.models import IngestionRecord
 from backend.management.router import _build_paper_list, delete_paper
 from backend.metadata_db import MetadataDB
@@ -105,7 +105,7 @@ class TestIngestionErrorRegressions:
         service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
         with patch("backend.ingestion.router.get_paper_service", return_value=service):
             result = await add_by_doi(
-                {"doi": doi, "project": "proj-x"},
+                DoiRequest(doi=doi, project="proj-x"),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -156,7 +156,7 @@ class TestIngestionErrorRegressions:
                  },
              ):
             result = await add_by_doi(
-                {"doi": doi, "core": True},
+                DoiRequest(doi=doi, core=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -228,7 +228,7 @@ class TestIngestionErrorRegressions:
                  },
              ):
             result = await add_by_doi(
-                {"doi": doi, "core": True, "force": True},
+                DoiRequest(doi=doi, core=True, force=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -286,7 +286,7 @@ class TestIngestionErrorRegressions:
         with patch("backend.ingestion.router.get_paper_service", return_value=service), \
              patch.object(catalog, "append", side_effect=RuntimeError("catalog write failed")):
             result = await add_by_doi(
-                {"doi": doi, "core": True},
+                DoiRequest(doi=doi, core=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 
@@ -739,6 +739,49 @@ class TestIngestionErrorRegressions:
         log.delete.assert_not_called()
         unlink_pdf.assert_not_called()
 
+    def test_cleanup_project_papers_zero_deleted_chunks_does_not_remove_metadata(self):
+        """A zero-row exclusive delete must not strip metadata as if chunks were deleted."""
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/project-zero-delete",
+            "projects": ["proj1"],
+            "chunk_count": 1,
+        }
+        store.delete_paper.return_value = 0
+
+        pm = MagicMock()
+        pm.get_paper_dois.return_value = ["10.1234/project-zero-delete"]
+
+        log = MagicMock()
+        service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+
+        with patch("backend.paper_service._unlink_pdf") as unlink_pdf:
+            with pytest.raises(RuntimeError):
+                service.cleanup_project_papers("proj1")
+
+        log.delete.assert_not_called()
+        unlink_pdf.assert_not_called()
+
+    def test_cleanup_project_papers_shared_zero_detach_does_not_report_success(self):
+        """A shared-paper detach that touches zero chunks must fail instead of silently succeeding."""
+        store = MagicMock()
+        store.find_paper_by_doi.return_value = {
+            "paper_id": "p1",
+            "paper_doi": "10.1234/project-zero-detach",
+            "projects": ["proj1", "proj2"],
+            "chunk_count": 1,
+        }
+        store.remove_project_from_paper.return_value = 0
+
+        pm = MagicMock()
+        pm.get_paper_dois.return_value = ["10.1234/project-zero-detach"]
+
+        service = PaperService(store=store, log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+
+        with pytest.raises(RuntimeError):
+            service.cleanup_project_papers("proj1")
+
     def test_force_cleanup_old_delete_failure_does_not_strip_old_metadata_first(self):
         """Force cleanup should not remove old catalog/project metadata before old chunks are deleted."""
         from backend.models import IngestResult, ProjectScope
@@ -775,6 +818,39 @@ class TestIngestionErrorRegressions:
 
         store.delete_paper.assert_called_once_with("old-paper")
         catalog.remove.assert_not_called()
+        assert result.warnings
+
+    def test_force_cleanup_zero_deleted_chunks_does_not_strip_old_metadata(self):
+        """A zero-row old-paper delete should be treated as cleanup failure, not success."""
+        from backend.models import IngestResult, ProjectScope
+        from backend.paper_service import _ForceContext
+
+        store = MagicMock()
+        store.delete_paper.return_value = 0
+        catalog = MagicMock()
+        pm = MagicMock()
+        service = PaperService(store=store, log=MagicMock(), catalog=catalog, pm=pm, auth_db=MagicMock())
+
+        result = IngestResult(
+            paper_id="new-paper",
+            title="New Paper",
+            authors=["Author A"],
+            year=2025,
+            doi="10.1234/force-zero-delete",
+            journal="J",
+            chunks=1,
+        )
+        ctx = _ForceContext(
+            old_paper_id="old-paper",
+            old_log_entry=None,
+            old_projects=["__core__", "proj1"],
+        )
+
+        service.cleanup_force_old_paper(result, ctx, ProjectScope("proj2"))
+
+        store.delete_paper.assert_called_once_with("old-paper")
+        catalog.remove.assert_not_called()
+        pm.remove_paper.assert_not_called()
         assert result.warnings
 
     @pytest.mark.anyio
@@ -1084,7 +1160,7 @@ class TestIngestionErrorRegressions:
         """Invalid DOI input should be a 400, not a 200 body containing an error dict."""
         with pytest.raises(HTTPException) as excinfo:
             await add_by_doi(
-                {"doi": "not a doi", "core": True},
+                DoiRequest(doi="not a doi", core=True),
                 user={"sub": 1, "username": "admin", "is_admin": True},
             )
 

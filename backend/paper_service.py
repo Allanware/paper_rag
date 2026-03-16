@@ -427,7 +427,9 @@ class PaperService:
         new_is_core = isinstance(scope, CoreScope)
         try:
             # Chunks first (irreversible) — if this fails, metadata stays intact
-            self.store.delete_paper(ctx.old_paper_id)
+            count = self.store.delete_paper(ctx.old_paper_id)
+            if count == 0:
+                raise RuntimeError(f"delete_paper removed 0 chunks for old paper {ctx.old_paper_id}")
             # Then metadata cleanup (only non-overwritten locations)
             if CORE_MARKER in ctx.old_projects and not new_is_core:
                 self.catalog.remove(doi)
@@ -760,14 +762,18 @@ class PaperService:
             if projects == [name]:
                 # Chunks first (irreversible), then metadata cleanup.
                 # If chunk deletion fails, metadata stays intact.
-                self.store.delete_paper(p["paper_id"])
+                count = self.store.delete_paper(p["paper_id"])
+                if count == 0:
+                    raise RuntimeError(f"delete_paper removed 0 chunks for {p['paper_id']}")
                 pdoi = p.get("paper_doi", "")
                 if pdoi:
                     self.log.delete(pdoi)
                     _unlink_pdf(pdoi)
                 deleted_papers += 1
             else:
-                self.store.remove_project_from_paper(p["paper_id"], name)
+                removed = self.store.remove_project_from_paper(p["paper_id"], name)
+                if removed == 0:
+                    raise RuntimeError(f"remove_project_from_paper updated 0 chunks for {p['paper_id']}")
         return deleted_papers
 
     # ------------------------------------------------------------------

@@ -245,12 +245,20 @@ class AuthDB:
             self._conn.commit()
 
     def restore_project_members(self, snapshot: list[dict]) -> None:
-        """Re-add members from a snapshot (rollback helper)."""
+        """Re-add members from a snapshot (rollback helper).
+
+        Logs failures but does not raise, so the caller's rollback can
+        continue restoring other resources.
+        """
         for m in snapshot:
             try:
                 self.add_project_member(m["project_name"], m["user_id"], is_creator=m["is_creator"])
-            except (ValueError, Exception):
-                pass
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).error(
+                    "restore_project_members failed for user %s in %s: %s",
+                    m["user_id"], m["project_name"], e,
+                )
 
     def get_created_projects(self, user_id: int) -> list[str]:
         with self._lock:

@@ -5,6 +5,7 @@ import uuid
 
 import bibtexparser
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
 import backend.config
 from backend.auth.dependencies import get_current_user
@@ -62,10 +63,13 @@ async def upload_pdf(
         if doi and dest.exists():
             doi_filename = doi.replace("/", "_") + ".pdf"
             doi_dest = dest.parent / doi_filename
-            if doi_dest.exists() and doi_dest != dest:
-                doi_dest.unlink()
-            if not doi_dest.exists():
-                dest.rename(doi_dest)
+            try:
+                if doi_dest.exists() and doi_dest != dest:
+                    doi_dest.unlink()
+                if not doi_dest.exists():
+                    dest.rename(doi_dest)
+            except OSError as e:
+                logger.error("PDF rename %s -> %s failed: %s", dest, doi_dest, e)
     else:
         # Duplicate, shared, moved-to-core, or error — remove temp file
         if dest.exists():
@@ -74,22 +78,29 @@ async def upload_pdf(
     return result._serialize()
 
 
+class DoiRequest(BaseModel):
+    doi: str
+    project: str | None = None
+    core: bool = False
+    force: bool = False
+
+
 @router.post("/doi")
-async def add_by_doi(body: dict, user: dict = Depends(get_current_user)):
+async def add_by_doi(body: DoiRequest, user: dict = Depends(get_current_user)):
     service = get_paper_service()
     scope = service.resolve_and_authorize(
-        project=body.get("project"),
-        core=body.get("core", False),
-        force=body.get("force", False),
+        project=body.project,
+        core=body.core,
+        force=body.force,
         user=user,
     )
 
-    doi = extract_doi(body.get("doi", ""))
+    doi = extract_doi(body.doi)
     if not doi:
         raise HTTPException(status_code=400, detail="Invalid DOI")
 
     result = await service.ingest_and_route(
-        None, scope, doi=doi, force=body.get("force", False),
+        None, scope, doi=doi, force=body.force,
     )
     return result._serialize()
 

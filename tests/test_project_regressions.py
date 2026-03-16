@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile
 from backend.auth.database import AuthDB
 from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingestion_log, get_project_manager, reset
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import add_by_doi, upload_pdf
+from backend.ingestion.router import DoiRequest, add_by_doi, upload_pdf
 from backend.paper_service import PaperService
 from backend.project_service import ProjectLifecycleService
 from backend.management.router import (
@@ -210,6 +210,48 @@ class TestProjectRegressions:
         assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
 
     @pytest.mark.anyio
+    async def test_transfer_creator_rollback_failure_does_not_leave_new_owner_committed(self, tmp_path):
+        """Rollback failure must not leave the replacement owner committed after an error."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        mock_ps = MagicMock()
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        real_transfer = db.transfer_creator
+        calls = {"n": 0}
+
+        def flaky_transfer(project_name, new_creator_id):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("rollback transfer failed")
+            return real_transfer(project_name, new_creator_id)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=flaky_transfer), \
+             patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
+            with pytest.raises(RuntimeError):
+                await transfer_creator(
+                    "proj",
+                    TransferCreatorRequest(new_creator_id=member["id"]),
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
     async def test_remove_creator_does_not_change_owner_if_creator_leave_step_fails(self, tmp_path):
         """Admin creator-removal path should not commit the new creator if removing the old creator fails."""
         from backend.management.projects import ProjectManager
@@ -231,6 +273,50 @@ class TestProjectRegressions:
         with patch("backend.management.router.get_auth_db", return_value=db), \
              patch("backend.management.router._require_project_exists", return_value=None), \
              patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
+            with pytest.raises(RuntimeError):
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    member["id"],
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+
+    @pytest.mark.anyio
+    async def test_remove_creator_rollback_failure_does_not_leave_new_owner_committed(self, tmp_path):
+        """Creator-removal rollback failure must not leave the replacement owner committed."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        real_transfer = db.transfer_creator
+        calls = {"n": 0}
+
+        def flaky_transfer(project_name, new_creator_id):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("rollback transfer failed")
+            return real_transfer(project_name, new_creator_id)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=flaky_transfer), \
              patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
@@ -559,7 +645,7 @@ class TestProjectRegressions:
              ):
             with pytest.raises(HTTPException) as excinfo:
                 await add_by_doi(
-                    {"doi": "10.1234/ghost", "project": "ghost"},
+                    DoiRequest(doi="10.1234/ghost", project="ghost"),
                     user={"sub": 1, "username": "admin", "is_admin": True},
                 )
 
@@ -579,7 +665,7 @@ class TestProjectRegressions:
         with patch("backend.ingestion.router.get_paper_service", return_value=service):
             with pytest.raises(HTTPException) as excinfo:
                 await add_by_doi(
-                    {"doi": "10.1234/ghost", "project": "ghost"},
+                    DoiRequest(doi="10.1234/ghost", project="ghost"),
                     user={"sub": 1, "username": "member", "is_admin": False},
                 )
 

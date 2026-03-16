@@ -58,10 +58,16 @@ class ProjectLifecycleService:
             self.pm.delete_papers_metadata(name)
         except Exception:
             if staged:
-                self.pm.rollback_delete(name, staged)
+                try:
+                    self.pm.rollback_delete(name, staged)
+                except Exception as rb_err:
+                    logger.error("Rollback stage_delete for %s failed: %s", name, rb_err)
             self.db.restore_project_members(member_snapshot)
             for entry in paper_entries:
-                self.pm.add_paper(name, entry)
+                try:
+                    self.pm.add_paper(name, entry)
+                except Exception as rb_err:
+                    logger.error("Rollback add_paper for %s failed: %s", name, rb_err)
             raise
 
         # --- point of no return ---
@@ -134,11 +140,14 @@ class ProjectLifecycleService:
             else:
                 new_creator = other_members[0]
 
-            self.db.transfer_creator(project_name, new_creator["id"])
+            self.db.remove_project_member(project_name, user_id)
             try:
-                self.db.remove_project_member(project_name, user_id)
+                self.db.transfer_creator(project_name, new_creator["id"])
             except Exception:
-                self.db.transfer_creator(project_name, user_id)
+                try:
+                    self.db.add_project_member(project_name, user_id, is_creator=True)
+                except Exception as rb_err:
+                    logger.error("Rollback add_project_member(%s, %s) failed: %s", project_name, user_id, rb_err)
                 raise
             return {"removed": user_id, "new_creator": new_creator["username"]}
 
@@ -160,15 +169,20 @@ class ProjectLifecycleService:
         caller_is_admin: bool,
     ) -> dict:
         """Transfer project ownership. Remove caller if they are creator (non-admin)."""
-        self.db.transfer_creator(project_name, new_creator_id)
-
         caller_removed = caller_is_creator and not caller_is_admin
         if caller_removed:
+            # Remove first so a rollback failure can't leave an orphaned transfer
+            self.db.remove_project_member(project_name, caller_user_id)
             try:
-                self.db.remove_project_member(project_name, caller_user_id)
+                self.db.transfer_creator(project_name, new_creator_id)
             except Exception:
-                self.db.transfer_creator(project_name, caller_user_id)
+                try:
+                    self.db.add_project_member(project_name, caller_user_id, is_creator=True)
+                except Exception as rb_err:
+                    logger.error("Rollback add_project_member(%s, %s) failed: %s", project_name, caller_user_id, rb_err)
                 raise
+        else:
+            self.db.transfer_creator(project_name, new_creator_id)
 
         new_creator = self.db.get_user(new_creator_id)
         return {"new_creator": new_creator["username"], "caller_removed": caller_removed}
@@ -240,11 +254,14 @@ class ProjectLifecycleService:
         except Exception:
             # Rollback all solo project staging
             for s in reversed(solo_snapshots):
-                if s["staged_path"]:
-                    self.pm.rollback_delete(s["name"], s["staged_path"])
-                self.db.restore_project_members(s["members_snapshot"])
-                for pe in s["paper_entries"]:
-                    self.pm.add_paper(s["name"], pe)
+                try:
+                    if s["staged_path"]:
+                        self.pm.rollback_delete(s["name"], s["staged_path"])
+                    self.db.restore_project_members(s["members_snapshot"])
+                    for pe in s["paper_entries"]:
+                        self.pm.add_paper(s["name"], pe)
+                except Exception as rb_err:
+                    logger.error("Rollback solo project %s failed: %s", s["name"], rb_err)
 
             # Rollback all transfers
             for t in reversed(completed_transfers):

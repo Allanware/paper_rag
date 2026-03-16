@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Depends, Request, status
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field
 
 from backend.auth.dependencies import get_current_user, require_admin
@@ -34,10 +38,16 @@ def register(req: RegisterRequest, request: Request):
     try:
         invite_valid = db.validate_and_use_invite_code(req.invite_code, user["id"])
     except Exception:
-        db.delete_user(user["id"])
+        try:
+            db.delete_user(user["id"])
+        except Exception as cleanup_err:
+            logger.error("Failed to roll back user %s after invite validation error: %s", user["id"], cleanup_err)
         raise
     if not invite_valid:
-        db.delete_user(user["id"])
+        try:
+            db.delete_user(user["id"])
+        except Exception as cleanup_err:
+            logger.error("Failed to roll back user %s after invalid invite: %s", user["id"], cleanup_err)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or already used invite code")
     token = create_token(
         user_id=user["id"], username=user["username"],
