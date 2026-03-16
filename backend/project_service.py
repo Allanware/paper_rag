@@ -140,15 +140,15 @@ class ProjectLifecycleService:
             else:
                 new_creator = other_members[0]
 
-            self.db.remove_project_member(project_name, user_id)
+            # Transfer first (atomic invariant — project always has a creator).
+            # Member removal is best-effort cleanup afterward.
+            self.db.transfer_creator(project_name, new_creator["id"])
             try:
-                self.db.transfer_creator(project_name, new_creator["id"])
-            except Exception:
-                try:
-                    self.db.add_project_member(project_name, user_id, is_creator=True)
-                except Exception as rb_err:
-                    logger.error("Rollback add_project_member(%s, %s) failed: %s", project_name, user_id, rb_err)
-                raise
+                self.db.remove_project_member(project_name, user_id)
+            except Exception as e:
+                logger.error("Creator removal for %s in %s failed (ownership transferred): %s", user_id, project_name, e)
+                return {"removed": False, "new_creator": new_creator["username"],
+                        "warning": "Ownership transferred but old creator could not be removed"}
             return {"removed": user_id, "new_creator": new_creator["username"]}
 
         # Case C: last member — delegate to delete_project
@@ -168,24 +168,33 @@ class ProjectLifecycleService:
         caller_is_creator: bool,
         caller_is_admin: bool,
     ) -> dict:
-        """Transfer project ownership. Remove caller if they are creator (non-admin)."""
+        """Transfer project ownership. Remove caller if they are creator (non-admin).
+
+        Transfer is the atomic invariant (project always has a creator).
+        Caller removal is best-effort cleanup afterward — never rolled back.
+        """
+        self.db.transfer_creator(project_name, new_creator_id)
+
         caller_removed = caller_is_creator and not caller_is_admin
+        warning = None
         if caller_removed:
-            # Remove first so a rollback failure can't leave an orphaned transfer
-            self.db.remove_project_member(project_name, caller_user_id)
             try:
-                self.db.transfer_creator(project_name, new_creator_id)
-            except Exception:
-                try:
-                    self.db.add_project_member(project_name, caller_user_id, is_creator=True)
-                except Exception as rb_err:
-                    logger.error("Rollback add_project_member(%s, %s) failed: %s", project_name, caller_user_id, rb_err)
-                raise
-        else:
-            self.db.transfer_creator(project_name, new_creator_id)
+                self.db.remove_project_member(project_name, caller_user_id)
+            except Exception as e:
+                caller_removed = False
+                warning = "Ownership transferred but old creator could not be removed"
+                logger.error("Caller removal for %s in %s failed (ownership transferred): %s",
+                             caller_user_id, project_name, e)
 
         new_creator = self.db.get_user(new_creator_id)
-        return {"new_creator": new_creator["username"], "caller_removed": caller_removed}
+        if new_creator is None:
+            # Transfer already committed — return the ID since we can't look up the name
+            result: dict = {"new_creator": str(new_creator_id), "caller_removed": caller_removed}
+        else:
+            result = {"new_creator": new_creator["username"], "caller_removed": caller_removed}
+        if warning:
+            result["warning"] = warning
+        return result
 
     # ------------------------------------------------------------------
     # delete_user
