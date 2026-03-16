@@ -381,6 +381,91 @@ class TestProjectRegressions:
         assert db.list_project_members("orphan") == []
 
     @pytest.mark.anyio
+    async def test_delete_project_treats_missing_stage_as_failure_and_rolls_back(self, tmp_path):
+        """If stage_delete returns None, project deletion should abort and preserve state."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        pm.add_paper("proj", {
+            "doi": "10.1234/stage-none-project",
+            "title": "Stage None",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["A"],
+            "source": "manual",
+        })
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(pm, "stage_delete", return_value=None):
+            with pytest.raises(Exception):
+                await delete_project(
+                    "proj",
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert pm.get("proj") is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
+        papers = pm.get_papers("proj")
+        assert any(p["doi"] == "10.1234/stage-none-project" for p in papers), papers
+
+    @pytest.mark.anyio
+    async def test_delete_project_commit_failure_does_not_leave_project_visible_in_listings(self, tmp_path):
+        """A failed staged-delete commit should not leave a ghost project visible in list_all."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(pm, "commit_delete", side_effect=RuntimeError("commit failed")):
+            result = await delete_project(
+                "proj",
+                user={"sub": creator["id"], "username": "creator", "is_admin": False},
+            )
+
+        assert result["deleted"] is True
+        assert pm.get("proj") is None
+        assert pm.list_all() == []
+
+    def test_create_rejects_project_name_while_staged_delete_exists(self, tmp_path):
+        """A .deleting-name directory should block creating a second project with the same name."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "old")
+        staged = pm.stage_delete("proj")
+        assert staged is not None
+
+        with pytest.raises(ValueError):
+            pm.create("proj", "new")
+
+    @pytest.mark.anyio
     async def test_creator_cannot_transfer_project_to_self(self, tmp_path):
         """Self-transfer must be rejected so the project cannot end up creatorless."""
         from backend.management.projects import ProjectManager

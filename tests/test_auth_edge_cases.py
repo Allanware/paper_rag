@@ -449,6 +449,81 @@ class TestDeleteUserRollback:
         assert pm.get("solo") is not None
         assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo"))
 
+    def test_delete_user_restores_solo_project_paper_metadata_if_final_delete_fails(self, tmp_path):
+        """Solo-project paper metadata should be restored if final user deletion aborts."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        pm.create("solo", "")
+        db.add_project_member("solo", target["id"], is_creator=True)
+        pm.add_paper("solo", {
+            "doi": "10.1234/rollback-meta",
+            "title": "Rollback Metadata",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["A"],
+            "source": "manual",
+        })
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        assert pm.get("solo") is not None
+        papers = pm.get_papers("solo")
+        assert any(p["doi"] == "10.1234/rollback-meta" for p in papers), papers
+
+    def test_delete_user_treats_missing_stage_as_failure_and_rolls_back(self, tmp_path):
+        """If solo-project staging returns None, user deletion should abort and preserve state."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        pm.create("solo", "")
+        db.add_project_member("solo", target["id"], is_creator=True)
+        pm.add_paper("solo", {
+            "doi": "10.1234/stage-none-user",
+            "title": "Stage None",
+            "year": 2024,
+            "journal": "J",
+            "authors": ["A"],
+            "source": "manual",
+        })
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(pm, "stage_delete", return_value=None):
+            with pytest.raises(Exception):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert db.get_user(target["id"]) is not None
+        assert pm.get("solo") is not None
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo"))
+        papers = pm.get_papers("solo")
+        assert any(p["doi"] == "10.1234/stage-none-user" for p in papers), papers
+
 
 # ===========================================================================
 # 3. /auth/users ENDPOINT — ROLE-BASED RESPONSE

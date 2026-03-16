@@ -19,6 +19,9 @@ class ProjectManager:
 
     def create(self, name: str, description: str = "") -> dict:
         project_dir = self._dir / name
+        staged = project_dir.with_name(f".deleting-{name}")
+        if staged.exists():
+            raise ValueError(f"Project '{name}' already exists")
         try:
             project_dir.mkdir(parents=True, exist_ok=False)
         except FileExistsError:
@@ -36,6 +39,8 @@ class ProjectManager:
             return []
         projects = []
         for config_path in sorted(self._dir.glob("*/config.json")):
+            if config_path.parent.name.startswith(".deleting-"):
+                continue
             try:
                 projects.append(json.loads(config_path.read_text()))
             except (json.JSONDecodeError, OSError):

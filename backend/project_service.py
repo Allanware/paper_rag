@@ -42,6 +42,7 @@ class ProjectLifecycleService:
         """
         # 1. Snapshot before any mutations
         paper_dois = self.pm.get_paper_dois(name)
+        paper_entries = self.pm.get_papers(name)
         member_snapshot = [
             {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
             for m in self.db.list_project_members(name)
@@ -52,11 +53,15 @@ class ProjectLifecycleService:
         self.db.delete_project_members(name)
         try:
             staged = self.pm.stage_delete(name)
+            if staged is None:
+                raise RuntimeError(f"stage_delete returned None for project '{name}'")
             self.pm.delete_papers_metadata(name)
         except Exception:
             if staged:
                 self.pm.rollback_delete(name, staged)
             self.db.restore_project_members(member_snapshot)
+            for entry in paper_entries:
+                self.pm.add_paper(name, entry)
             raise
 
         # --- point of no return ---
@@ -195,6 +200,7 @@ class ProjectLifecycleService:
             # 2b: For each solo project — snapshot, then reversible mutations only
             for name in solo_projects:
                 paper_dois = self.pm.get_paper_dois(name)
+                paper_entries = self.pm.get_papers(name)
                 snapshot = [
                     {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
                     for m in self.db.list_project_members(name)
@@ -202,6 +208,7 @@ class ProjectLifecycleService:
                 entry = {
                     "name": name,
                     "paper_dois": paper_dois,
+                    "paper_entries": paper_entries,
                     "members_snapshot": snapshot,
                     "staged_path": None,
                 }
@@ -209,6 +216,8 @@ class ProjectLifecycleService:
 
                 self.db.delete_project_members(name)
                 staged = self.pm.stage_delete(name)
+                if staged is None:
+                    raise RuntimeError(f"stage_delete returned None for project '{name}'")
                 entry["staged_path"] = staged
                 self.pm.delete_papers_metadata(name)
                 deleted_projects.append(name)
@@ -222,6 +231,8 @@ class ProjectLifecycleService:
                 if s["staged_path"]:
                     self.pm.rollback_delete(s["name"], s["staged_path"])
                 self.db.restore_project_members(s["members_snapshot"])
+                for pe in s["paper_entries"]:
+                    self.pm.add_paper(s["name"], pe)
 
             # Rollback all transfers
             for t in reversed(completed_transfers):
