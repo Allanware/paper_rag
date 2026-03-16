@@ -41,7 +41,7 @@ def client():
         db = get_auth_db()
         db.seed_admin(backend.config.settings.admin_username, backend.config.settings.admin_password)
     transport = ASGITransport(app=app)
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://test/api")
 
 
 @pytest.fixture

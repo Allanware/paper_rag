@@ -22,7 +22,7 @@ def client():
         db.seed_admin(backend.config.settings.admin_username, backend.config.settings.admin_password)
 
     transport = ASGITransport(app=app)
-    return AsyncClient(transport=transport, base_url="http://test")
+    return AsyncClient(transport=transport, base_url="http://test/api")
 
 
 async def _make_invite(client):

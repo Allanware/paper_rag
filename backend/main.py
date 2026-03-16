@@ -134,13 +134,13 @@ async def security_headers(request: Request, call_next) -> Response:
     return response
 
 
-app.include_router(auth_router)
-app.include_router(ingest_router)
-app.include_router(retrieval_router)
-app.include_router(management_router)
+app.include_router(auth_router, prefix="/api")
+app.include_router(ingest_router, prefix="/api")
+app.include_router(retrieval_router, prefix="/api")
+app.include_router(management_router, prefix="/api")
 
 
-@app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok"}
 
@@ -150,20 +150,6 @@ _frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if _frontend_dist.is_dir():
     # Serve static assets (js, css, etc.)
     app.mount("/assets", StaticFiles(directory=_frontend_dist / "assets"), name="assets")
-
-    # Client-side routes that collide with API paths (e.g. /projects).
-    # Browser refreshes send Accept: text/html; API calls send application/json.
-    _SPA_ROUTES = {"/projects", "/papers", "/library", "/upload", "/admin", "/login", "/register"}
-
-    @app.middleware("http")
-    async def spa_html_routing(request: Request, call_next) -> Response:
-        if (
-            request.method == "GET"
-            and request.url.path in _SPA_ROUTES
-            and "text/html" in request.headers.get("accept", "")
-        ):
-            return FileResponse(_frontend_dist / "index.html")
-        return await call_next(request)
 
     # Catch-all: serve index.html for any non-API route (client-side routing)
     @app.get("/{path:path}")
