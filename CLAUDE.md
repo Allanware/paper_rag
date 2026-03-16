@@ -25,6 +25,22 @@ Frontend (production build, served by backend at port 8001):
 cd frontend && npm run build
 ```
 
+Production deployment on `skala-lab-vault.org`:
+```bash
+cp .env.example .env
+# set JWT_SECRET, ADMIN_PASSWORD, API keys, and keep:
+# ALLOWED_ORIGINS=https://skala-lab-vault.org,https://www.skala-lab-vault.org
+
+cd frontend && npm run build
+uv run uvicorn backend.main:app --host 127.0.0.1 --port 8001 --workers 4
+```
+
+Reverse proxy:
+- Use a root-domain reverse proxy in front of Uvicorn.
+- A ready-to-adapt Caddy config is in [deploy/Caddyfile.example](/home/useradmin/Documents/skalalab-vault/deploy/Caddyfile.example).
+- The app is rooted at `/`, so visiting `https://skala-lab-vault.org/` loads the main query page.
+- `www.skala-lab-vault.org` should redirect to the apex domain.
+
 ## Running tests
 
 ```bash
