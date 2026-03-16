@@ -178,6 +178,111 @@ class TestProjectRegressions:
         assert "new creator" in excinfo.value.detail.lower()
 
     @pytest.mark.anyio
+    async def test_transfer_creator_stale_target_member_returns_controlled_http_error(self, tmp_path):
+        """If the chosen new creator vanishes after precheck, the route should not leak raw ValueError."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        mock_ps = MagicMock()
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=ValueError("target vanished")):
+            with pytest.raises(HTTPException) as excinfo:
+                await transfer_creator(
+                    "proj",
+                    TransferCreatorRequest(new_creator_id=member["id"]),
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code in {400, 409}
+
+    @pytest.mark.anyio
+    async def test_remove_creator_stale_target_member_returns_controlled_http_error(self, tmp_path):
+        """Creator removal should not leak raw ValueError if the chosen replacement vanishes."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        db.add_project_member("proj", member["id"])
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=ValueError("target vanished")):
+            with pytest.raises(HTTPException) as excinfo:
+                await remove_member(
+                    "proj",
+                    creator["id"],
+                    member["id"],
+                    user={"sub": 999, "username": "admin", "is_admin": True},
+                )
+
+        assert excinfo.value.status_code in {400, 409}
+
+    @pytest.mark.anyio
+    async def test_remove_member_stale_noncreator_target_does_not_false_succeed(self, tmp_path):
+        """If the target vanishes after the router precheck, the endpoint should not report success."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        member = db.create_user("member", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+        # Intentionally do not add `member`; we'll fake the router precheck.
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        original_is_creator = db.is_project_creator
+
+        def fake_is_project_member(project_name, user_id):
+            if project_name == "proj" and user_id == member["id"]:
+                return True
+            return db.is_project_member(project_name, user_id)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(db, "is_project_creator", side_effect=lambda project_name, user_id: original_is_creator(project_name, user_id)), \
+             patch.object(db, "is_project_member", side_effect=fake_is_project_member):
+            with pytest.raises(HTTPException) as excinfo:
+                await remove_member(
+                    "proj",
+                    member["id"],
+                    None,
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert excinfo.value.status_code in {404, 409}
+
+    @pytest.mark.anyio
     async def test_transfer_creator_commits_ownership_even_if_leave_fails(self, tmp_path):
         """Transfer commits ownership even if caller removal fails.
         Old creator stays as non-creator member; warning returned."""

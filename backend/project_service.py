@@ -119,7 +119,11 @@ class ProjectLifecycleService:
 
         if not is_creator:
             # Case A: non-creator
-            self.db.remove_project_member(project_name, user_id)
+            try:
+                self.db.remove_project_member(project_name, user_id)
+            except ValueError as e:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=404, detail=str(e))
             return {"removed": user_id}
 
         # Creator removal — check remaining members BEFORE removing
@@ -142,7 +146,11 @@ class ProjectLifecycleService:
 
             # Transfer first (atomic invariant — project always has a creator).
             # Member removal is best-effort cleanup afterward.
-            self.db.transfer_creator(project_name, new_creator["id"])
+            try:
+                self.db.transfer_creator(project_name, new_creator["id"])
+            except ValueError as e:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=409, detail=str(e))
             try:
                 self.db.remove_project_member(project_name, user_id)
             except Exception as e:
@@ -173,7 +181,11 @@ class ProjectLifecycleService:
         Transfer is the atomic invariant (project always has a creator).
         Caller removal is best-effort cleanup afterward — never rolled back.
         """
-        self.db.transfer_creator(project_name, new_creator_id)
+        try:
+            self.db.transfer_creator(project_name, new_creator_id)
+        except ValueError as e:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=409, detail=str(e))
 
         caller_removed = caller_is_creator and not caller_is_admin
         warning = None

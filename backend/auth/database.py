@@ -154,11 +154,13 @@ class AuthDB:
 
     def remove_project_member(self, project_name: str, user_id: int) -> None:
         with self._lock:
-            self._conn.execute(
+            cur = self._conn.execute(
                 "DELETE FROM project_members WHERE project_name = ? AND user_id = ?",
                 (project_name, user_id),
             )
             self._conn.commit()
+            if cur.rowcount == 0:
+                raise ValueError(f"User {user_id} is not a member of project '{project_name}'")
 
     def list_project_members(self, project_name: str) -> list[dict]:
         with self._lock:

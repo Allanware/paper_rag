@@ -888,10 +888,11 @@ class TestDatabaseEdges:
     def test_get_user_by_username_nonexistent(self, db):
         assert db.get_user_by_username("nobody") is None
 
-    def test_remove_nonexistent_member_silently(self, db):
-        """Removing a non-member should not raise (DELETE WHERE is a no-op)."""
+    def test_remove_nonexistent_member_raises(self, db):
+        """Removing a non-member should raise ValueError."""
         db.create_user("ghost-rm", "pw")
-        db.remove_project_member("no-proj", 999)  # should not raise
+        with pytest.raises(ValueError):
+            db.remove_project_member("no-proj", 999)
 
     def test_list_members_empty_project(self, db):
         """Listing members of a project with no members returns []."""
@@ -1042,3 +1043,35 @@ class TestRegisterRollback:
 
         assert db.created == [("alice", "secret1")]
         assert db.deleted == [7]
+
+    def test_register_invalid_invite_does_not_mask_rollback_failure_as_normal_400(self):
+        class FakeDB:
+            def __init__(self):
+                self.users = {}
+                self.delete_attempts = []
+
+            def create_user(self, username, password):
+                self.users[7] = {"id": 7, "username": username, "is_admin": False, "created_at": "now"}
+                return self.users[7]
+
+            def validate_and_use_invite_code(self, code, user_id):
+                return False
+
+            def delete_user(self, user_id):
+                self.delete_attempts.append(user_id)
+                raise RuntimeError("delete failed")
+
+        db = FakeDB()
+        with patch("backend.auth.router.get_auth_db", return_value=db):
+            with pytest.raises(Exception) as excinfo:
+                register.__wrapped__(
+                    RegisterRequest(username="alice", password="secret1", invite_code="BAD"),
+                    request=MagicMock(),
+                )
+
+        # A failed rollback must not be reported as an ordinary invalid-invite 400.
+        assert not (
+            isinstance(excinfo.value, HTTPException) and excinfo.value.status_code == 400
+        ), excinfo.value
+        assert db.delete_attempts == [7]
+        assert 7 in db.users

@@ -48,6 +48,10 @@ def register(req: RegisterRequest, request: Request):
             db.delete_user(user["id"])
         except Exception as cleanup_err:
             logger.error("Failed to roll back user %s after invalid invite: %s", user["id"], cleanup_err)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Registration failed and rollback failed. Contact an administrator.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or already used invite code")
     token = create_token(
         user_id=user["id"], username=user["username"],
