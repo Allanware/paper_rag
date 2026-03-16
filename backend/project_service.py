@@ -68,19 +68,31 @@ class ProjectLifecycleService:
 
         # 5. Post-commit: cleanup paper artifacts (best-effort)
         deleted_papers = 0
+        cleanup_ok = True
         try:
             deleted_papers = self.paper_service.cleanup_project_papers(
                 name, paper_dois=paper_dois,
             )
         except Exception as e:
+            cleanup_ok = False
             logger.error("Post-commit paper cleanup for %s failed: %s", name, e)
 
         # 6. Post-commit: remove staged directory (best-effort)
+        # Only remove tombstone if cleanup succeeded; otherwise leave it
+        # to block name reuse (stale store entries may still reference this name).
         if staged:
-            try:
-                self.pm.commit_delete(staged)
-            except Exception as e:
-                logger.error("Commit staged delete for %s failed: %s", name, e)
+            if cleanup_ok:
+                try:
+                    self.pm.commit_delete(staged)
+                except Exception as e:
+                    logger.error(
+                        "Commit staged delete for %s failed (manual cleanup: rm -rf %s): %s",
+                        name, staged, e,
+                    )
+            else:
+                logger.warning(
+                    "Leaving tombstone %s to prevent stale data reattachment", staged,
+                )
 
         return {"deleted": True, "deleted_papers": deleted_papers}
 
@@ -245,16 +257,27 @@ class ProjectLifecycleService:
 
         # Phase 3: Post-commit garbage collection (best-effort, irreversible)
         for s in solo_snapshots:
+            cleanup_ok = True
             try:
                 self.paper_service.cleanup_project_papers(
                     s["name"], paper_dois=s["paper_dois"],
                 )
             except Exception as e:
+                cleanup_ok = False
                 logger.error("Post-commit paper cleanup for %s failed: %s", s["name"], e)
             if s["staged_path"]:
-                try:
-                    self.pm.commit_delete(s["staged_path"])
-                except Exception as e:
-                    logger.error("Commit staged delete for %s failed: %s", s["name"], e)
+                if cleanup_ok:
+                    try:
+                        self.pm.commit_delete(s["staged_path"])
+                    except Exception as e:
+                        logger.error(
+                            "Commit staged delete for %s failed (manual cleanup: rm -rf %s): %s",
+                            s["name"], s["staged_path"], e,
+                        )
+                else:
+                    logger.warning(
+                        "Leaving tombstone %s to prevent stale data reattachment",
+                        s["staged_path"],
+                    )
 
         return {"deleted_user_id": user_id, "deleted_projects": deleted_projects}

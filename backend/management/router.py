@@ -72,7 +72,10 @@ async def create_project(req: CreateProjectRequest, user: dict = Depends(get_cur
     try:
         db.add_project_member(req.name, user["sub"], is_creator=True)
     except Exception:
-        pm.delete_directory(req.name)
+        try:
+            pm.delete_directory(req.name)
+        except Exception as cleanup_err:
+            logger.error("Failed to clean up project directory '%s': %s", req.name, cleanup_err)
         raise
     return result
 
