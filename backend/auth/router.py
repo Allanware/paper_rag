@@ -42,6 +42,10 @@ def register(req: RegisterRequest, request: Request):
             db.delete_user(user["id"])
         except Exception as cleanup_err:
             logger.error("Failed to roll back user %s after invite validation error: %s", user["id"], cleanup_err)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Registration failed and rollback failed. Contact an administrator.",
+            )
         raise
     if not invite_valid:
         try:

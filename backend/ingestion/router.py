@@ -64,10 +64,8 @@ async def upload_pdf(
             doi_filename = doi.replace("/", "_") + ".pdf"
             doi_dest = dest.parent / doi_filename
             try:
-                if doi_dest.exists() and doi_dest != dest:
-                    doi_dest.unlink()
-                if not doi_dest.exists():
-                    dest.rename(doi_dest)
+                if doi_dest != dest:
+                    dest.replace(doi_dest)
             except OSError as e:
                 logger.error("PDF rename %s -> %s failed: %s", dest, doi_dest, e)
     else:

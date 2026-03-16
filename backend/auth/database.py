@@ -220,14 +220,22 @@ class AuthDB:
             )
             if cur.fetchone() is None:
                 raise ValueError(f"User {new_creator_id} is not a member of project '{project_name}'")
+            # Use a savepoint so we can roll back just the creator swap
+            # if the target vanishes between precheck and the final UPDATE.
+            self._conn.execute("SAVEPOINT transfer_creator")
             self._conn.execute(
                 "UPDATE project_members SET is_creator = 0 WHERE project_name = ?",
                 (project_name,),
             )
-            self._conn.execute(
+            cur2 = self._conn.execute(
                 "UPDATE project_members SET is_creator = 1 WHERE project_name = ? AND user_id = ?",
                 (project_name, new_creator_id),
             )
+            if cur2.rowcount == 0:
+                # Target vanished between precheck and update — restore old state
+                self._conn.execute("ROLLBACK TO SAVEPOINT transfer_creator")
+                raise ValueError(f"User {new_creator_id} vanished during transfer for project '{project_name}'")
+            self._conn.execute("RELEASE SAVEPOINT transfer_creator")
             self._conn.commit()
 
     def delete_project_members(self, project_name: str) -> None:

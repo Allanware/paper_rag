@@ -574,6 +574,38 @@ class TestProjectRegressions:
         assert pm.get("proj") is None
         assert pm.list_all() == []
 
+    @pytest.mark.anyio
+    async def test_delete_project_rollback_delete_failure_does_not_leave_hidden_tombstone_with_live_members(self, tmp_path):
+        """A rollback failure must not leave the project hidden under .deleting-* while members are restored."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+        pm.create("proj", "")
+        creator = db.create_user("creator", "secretpw")
+        db.add_project_member("proj", creator["id"], is_creator=True)
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.management.router.get_auth_db", return_value=db), \
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
+             patch.object(pm, "delete_papers_metadata", side_effect=RuntimeError("metadata failed")), \
+             patch.object(pm, "rollback_delete", side_effect=RuntimeError("rename back failed")):
+            with pytest.raises(RuntimeError):
+                await delete_project(
+                    "proj",
+                    user={"sub": creator["id"], "username": "creator", "is_admin": False},
+                )
+
+        assert pm.get("proj") is not None
+        assert pm.list_all()
+        assert not list((tmp_path / "projects").glob(".deleting-proj"))
+
     def test_create_rejects_project_name_while_staged_delete_exists(self, tmp_path):
         """A .deleting-name directory should block creating a second project with the same name."""
         from backend.management.projects import ProjectManager

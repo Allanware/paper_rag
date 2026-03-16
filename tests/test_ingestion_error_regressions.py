@@ -1220,6 +1220,55 @@ class TestIngestionErrorRegressions:
         assert not list(raw_dir.glob("*.pdf"))
 
     @pytest.mark.anyio
+    async def test_upload_rename_failure_does_not_delete_existing_cached_pdf(self, tmp_path):
+        """A final rename failure must not destroy the previous cached DOI PDF."""
+        from backend.models import IngestResult as IngResult
+
+        class TinyUpload:
+            def __init__(self):
+                self.filename = "paper.pdf"
+                self._sent = False
+
+            async def read(self, _size: int = -1) -> bytes:
+                if self._sent:
+                    return b""
+                self._sent = True
+                return b"%PDF-fake"
+
+        upload = TinyUpload()
+        raw_dir = tmp_path / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        doi = "10.1234/rename-fail"
+        cached = raw_dir / "10.1234_rename-fail.pdf"
+        cached.write_bytes(b"old-pdf")
+
+        service = MagicMock()
+        service.resolve_and_authorize.return_value = MagicMock()
+        service.ingest_and_route = AsyncMock(return_value=IngResult(
+            paper_id="p1",
+            title="Paper",
+            authors=[],
+            year=2024,
+            doi=doi,
+            journal="",
+            chunks=1,
+        ))
+
+        with patch.object(backend.config.settings, "data_dir", tmp_path), \
+             patch("backend.ingestion.router.get_paper_service", return_value=service), \
+             patch("pathlib.Path.rename", side_effect=OSError("rename boom")):
+            result = await upload_pdf(
+                file=upload,
+                project="proj",
+                core=False,
+                force=False,
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert result["paper_id"] == "p1"
+        assert cached.exists()
+
+    @pytest.mark.anyio
     async def test_parse_bib_parser_failure_returns_400(self):
         """Malformed or unsupported BibTeX should return 400 instead of bubbling a parser exception."""
         class TinyBibUpload:

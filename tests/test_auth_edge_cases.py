@@ -244,6 +244,38 @@ class TestLoginRegistrationEdges:
 
 
 class TestDeleteUserRollback:
+    def test_delete_user_stale_transfer_target_returns_controlled_http_error(self, tmp_path):
+        """A stale creator-transfer target during delete_user should become a controlled HTTP error."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        other = db.create_user("other", "secretpw")
+        pm.create("proj", "")
+        db.add_project_member("proj", target["id"], is_creator=True)
+        db.add_project_member("proj", other["id"])
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=ValueError("target vanished")):
+            with pytest.raises(HTTPException) as excinfo:
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
+        assert excinfo.value.status_code == 409
+        assert "target vanished" in excinfo.value.detail
+        assert db.get_user(target["id"]) is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
+
     def test_delete_user_does_not_partially_transfer_projects_when_later_stage_delete_fails(self, tmp_path):
         """User deletion should not mutate earlier owned projects if a solo project stage_delete aborts."""
         from backend.ingestion.dependencies import reset
@@ -380,6 +412,46 @@ class TestDeleteUserRollback:
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
 
         assert db.get_user(target["id"]) is not None
+        members = db.list_project_members("proj")
+        assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
+
+    def test_delete_user_rollback_transfer_failure_does_not_leave_project_transferred(self, tmp_path):
+        """A failed rollback transfer after final delete failure must not leave ownership partially moved."""
+        from backend.ingestion.dependencies import reset
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        reset()
+        db = AuthDB(tmp_path / "users.db")
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        target = db.create_user("target", "secretpw")
+        other = db.create_user("other", "secretpw")
+        pm.create("proj", "")
+        db.add_project_member("proj", target["id"], is_creator=True)
+        db.add_project_member("proj", other["id"])
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
+        real_transfer = db.transfer_creator
+        calls = {"n": 0}
+
+        def flaky_transfer(project_name: str, new_creator_id: int) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                real_transfer(project_name, new_creator_id)
+                return
+            raise RuntimeError("rollback transfer failed")
+
+        with patch("backend.auth.router.get_auth_db", return_value=db), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(db, "transfer_creator", side_effect=flaky_transfer), \
+             patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
+            with pytest.raises(RuntimeError):
+                delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
+
         members = db.list_project_members("proj")
         assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
 
@@ -1073,5 +1145,35 @@ class TestRegisterRollback:
         assert not (
             isinstance(excinfo.value, HTTPException) and excinfo.value.status_code == 400
         ), excinfo.value
+        assert db.delete_attempts == [7]
+        assert 7 in db.users
+
+    def test_register_invite_validation_exception_does_not_mask_rollback_failure(self):
+        class FakeDB:
+            def __init__(self):
+                self.users = {}
+                self.delete_attempts = []
+
+            def create_user(self, username, password):
+                self.users[7] = {"id": 7, "username": username, "is_admin": False, "created_at": "now"}
+                return self.users[7]
+
+            def validate_and_use_invite_code(self, code, user_id):
+                raise RuntimeError("invite db boom")
+
+            def delete_user(self, user_id):
+                self.delete_attempts.append(user_id)
+                raise RuntimeError("delete failed")
+
+        db = FakeDB()
+        with patch("backend.auth.router.get_auth_db", return_value=db):
+            with pytest.raises(Exception) as excinfo:
+                register.__wrapped__(
+                    RegisterRequest(username="alice", password="secret1", invite_code="INVITE"),
+                    request=MagicMock(),
+                )
+
+        assert isinstance(excinfo.value, HTTPException), excinfo.value
+        assert excinfo.value.status_code == 500
         assert db.delete_attempts == [7]
         assert 7 in db.users

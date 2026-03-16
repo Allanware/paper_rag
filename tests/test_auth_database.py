@@ -151,6 +151,39 @@ def test_transfer_creator_does_not_clear_existing_creator_when_target_missing(db
     assert any(m["id"] == alice["id"] and m["is_creator"] for m in members), members
 
 
+def test_transfer_creator_does_not_leave_project_creatorless_if_target_vanishes_mid_transfer(tmp_path):
+    db1 = AuthDB(tmp_path / "users.db")
+    db2 = AuthDB(tmp_path / "users.db")
+
+    alice = db1.create_user("alice", "pw")
+    bob = db1.create_user("bob", "pw")
+    db1.add_project_member("proj", alice["id"], is_creator=True)
+    db1.add_project_member("proj", bob["id"])
+
+    class ProxyConn:
+        def __init__(self, real):
+            self._real = real
+
+        def execute(self, sql, params=()):
+            if sql.startswith("UPDATE project_members SET is_creator = 0"):
+                db2.remove_project_member("proj", bob["id"])
+            return self._real.execute(sql, params)
+
+        def commit(self):
+            return self._real.commit()
+
+    real_conn = db1._conn
+    db1._conn = ProxyConn(real_conn)
+    try:
+        with pytest.raises(ValueError):
+            db1.transfer_creator("proj", bob["id"])
+    finally:
+        db1._conn = real_conn
+
+    members = db1.list_project_members("proj")
+    assert any(m["id"] == alice["id"] and m["is_creator"] for m in members), members
+
+
 def test_list_all_users_empty(db):
     assert db.list_all_users() == []
 

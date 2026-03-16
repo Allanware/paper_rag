@@ -62,6 +62,11 @@ class ProjectLifecycleService:
                     self.pm.rollback_delete(name, staged)
                 except Exception as rb_err:
                     logger.error("Rollback stage_delete for %s failed: %s", name, rb_err)
+                    # Force-restore: direct rename as last resort
+                    try:
+                        staged.rename(staged.parent / name)
+                    except Exception as force_err:
+                        logger.error("Force restore for %s also failed: %s", name, force_err)
             self.db.restore_project_members(member_snapshot)
             for entry in paper_entries:
                 try:
@@ -234,15 +239,23 @@ class ProjectLifecycleService:
                 solo_projects.append(project_name)
 
         # Phase 2: Execute with rollback tracking (all reversible)
-        completed_transfers: list[dict] = []  # for rollback
+        transfer_snapshots: list[dict] = []  # {"project_name", "members_snapshot"}
         solo_snapshots: list[dict] = []  # {"name", "paper_dois", "members_snapshot", "staged_path"}
         deleted_projects: list[str] = []
 
         try:
-            # 2a: Execute all transfers
+            # 2a: Execute all transfers (snapshot members first for rollback)
             for t in transfers:
-                self.db.transfer_creator(t["project_name"], t["new_creator_id"])
-                completed_transfers.append(t)
+                members_snap = [
+                    {"project_name": t["project_name"], "user_id": m["id"], "is_creator": m["is_creator"]}
+                    for m in self.db.list_project_members(t["project_name"])
+                ]
+                try:
+                    self.db.transfer_creator(t["project_name"], t["new_creator_id"])
+                except ValueError as e:
+                    from fastapi import HTTPException
+                    raise HTTPException(status_code=409, detail=str(e))
+                transfer_snapshots.append({"project_name": t["project_name"], "members_snapshot": members_snap})
 
             # 2b: For each solo project — snapshot, then reversible mutations only
             for name in solo_projects:
@@ -284,12 +297,13 @@ class ProjectLifecycleService:
                 except Exception as rb_err:
                     logger.error("Rollback solo project %s failed: %s", s["name"], rb_err)
 
-            # Rollback all transfers
-            for t in reversed(completed_transfers):
+            # Rollback all transfers via snapshot restore
+            for ts in reversed(transfer_snapshots):
                 try:
-                    self.db.transfer_creator(t["project_name"], user_id)
+                    self.db.delete_project_members(ts["project_name"])
+                    self.db.restore_project_members(ts["members_snapshot"])
                 except Exception as rb_err:
-                    logger.error("Rollback transfer_creator(%s) failed: %s", t["project_name"], rb_err)
+                    logger.error("Rollback transfer for %s failed: %s", ts["project_name"], rb_err)
 
             raise
 
