@@ -13,6 +13,7 @@ from backend.ingestion.store import DocumentStore
 from backend.management.projects import ProjectManager
 from backend.metadata_db import MetadataDB
 from backend.paper_service import PaperService
+from backend.project_service import ProjectLifecycleService
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,14 @@ def get_paper_service() -> PaperService:
         catalog=get_catalog(),
         pm=get_project_manager(),
         auth_db=get_auth_db(),
+    )
+
+
+def get_project_service() -> ProjectLifecycleService:
+    return ProjectLifecycleService(
+        db=get_auth_db(),
+        pm=get_project_manager(),
+        paper_service=get_paper_service(),
     )
 
 

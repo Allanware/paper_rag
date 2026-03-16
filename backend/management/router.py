@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.auth.dependencies import get_current_user, get_optional_user
-from backend.ingestion.dependencies import get_auth_db, get_paper_service, get_project_manager
+from backend.ingestion.dependencies import get_auth_db, get_paper_service, get_project_manager, get_project_service
 
 logger = logging.getLogger(__name__)
 
@@ -89,13 +89,8 @@ async def delete_project(name: str, user: dict = Depends(get_current_user)):
     if not user.get("is_admin") and not db.is_project_creator(name, user["sub"]):
         raise HTTPException(status_code=403, detail="Only the project creator or admin can delete")
 
-    deleted_papers = cleanup_project_papers(name)
-
-    pm = get_project_manager()
-    deleted = pm.delete(name)
-    if deleted:
-        db.delete_project_members(name)
-    return {"deleted": deleted, "deleted_papers": deleted_papers}
+    service = get_project_service()
+    return service.delete_project(name)
 
 
 # ---------------------------------------------------------------------------
@@ -186,11 +181,12 @@ async def transfer_creator(name: str, req: TransferCreatorRequest, user: dict = 
     if not db.is_project_member(name, req.new_creator_id):
         raise HTTPException(status_code=400, detail="New creator must be an existing member")
     caller_is_creator = db.is_project_creator(name, user["sub"])
-    db.transfer_creator(name, req.new_creator_id)
-    if caller_is_creator and not user.get("is_admin"):
-        db.remove_project_member(name, user["sub"])
-    new_creator = db.get_user(req.new_creator_id)
-    return {"new_creator": new_creator["username"], "caller_removed": caller_is_creator and not user.get("is_admin")}
+    service = get_project_service()
+    return service.transfer_creator(
+        name, req.new_creator_id, user["sub"],
+        caller_is_creator=caller_is_creator,
+        caller_is_admin=bool(user.get("is_admin")),
+    )
 
 
 @router.delete("/projects/{name}/members/{user_id}")
@@ -203,32 +199,10 @@ async def remove_member(name: str, user_id: int, new_creator_id: int | None = No
     if db.is_project_creator(name, user_id) and user["sub"] == user_id:
         raise HTTPException(status_code=400, detail="Creator cannot remove themselves. Delete the project instead.")
 
-    if db.is_project_creator(name, user_id):
-        db.remove_project_member(name, user_id)
-        members = db.list_project_members(name)
-        if members:
-            # Validate new_creator_id if provided
-            if new_creator_id is not None:
-                chosen = next((m for m in members if m["id"] == new_creator_id), None)
-                if chosen is None:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Requested new creator {new_creator_id} is not a member of this project",
-                    )
-                new_creator = chosen
-            else:
-                new_creator = members[0]
-            db.transfer_creator(name, new_creator["id"])
-            return {"removed": user_id, "new_creator": new_creator["username"]}
-        else:
-            deleted_papers = cleanup_project_papers(name)
-            pm = get_project_manager()
-            pm.delete(name)
-            db.delete_project_members(name)
-            return {"removed": user_id, "project_deleted": True, "deleted_papers": deleted_papers}
-
     # Non-creator removal: verify they are actually a member
-    if not db.is_project_member(name, user_id):
-        raise HTTPException(status_code=404, detail=f"User {user_id} is not a member of this project")
-    db.remove_project_member(name, user_id)
-    return {"removed": user_id}
+    if not db.is_project_creator(name, user_id):
+        if not db.is_project_member(name, user_id):
+            raise HTTPException(status_code=404, detail=f"User {user_id} is not a member of this project")
+
+    service = get_project_service()
+    return service.remove_member(name, user_id, new_creator_id=new_creator_id)

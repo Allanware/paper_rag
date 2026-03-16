@@ -6,8 +6,7 @@ from pydantic import BaseModel, Field
 from backend.auth.dependencies import get_current_user, require_admin
 from backend.auth.tokens import create_token
 from backend.config import settings
-from backend.ingestion.dependencies import get_auth_db, get_project_manager
-from backend.management.router import cleanup_project_papers
+from backend.ingestion.dependencies import get_auth_db, get_project_service
 from backend.rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -87,24 +86,8 @@ def delete_user(user_id: int, admin: dict = Depends(require_admin)):
     if target["is_admin"]:
         raise HTTPException(status_code=400, detail="Cannot delete another admin")
 
-    # Handle projects where user is creator
-    pm = get_project_manager()
-    deleted_projects: list[str] = []
-    for project_name in db.get_created_projects(user_id):
-        members = db.list_project_members(project_name)
-        other_members = [m for m in members if m["id"] != user_id]
-        if other_members:
-            # Transfer creator to earliest member
-            db.transfer_creator(project_name, other_members[0]["id"])
-        else:
-            # No members left — delete the project and its papers
-            cleanup_project_papers(project_name)
-            pm.delete(project_name)
-            db.delete_project_members(project_name)
-            deleted_projects.append(project_name)
-
-    db.delete_user(user_id)
-    return {"deleted_user_id": user_id, "deleted_projects": deleted_projects}
+    service = get_project_service()
+    return service.delete_user(user_id)
 
 
 # -- Invite code management (admin only) --

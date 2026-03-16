@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from backend.auth.database import AuthDB
+    from backend.management.projects import ProjectManager
+    from backend.paper_service import PaperService
+
+logger = logging.getLogger(__name__)
+
+
+class ProjectLifecycleService:
+    """Atomic project/user lifecycle operations.
+
+    Constructor-injected, same pattern as PaperService.
+    """
+
+    def __init__(self, db: AuthDB, pm: ProjectManager, paper_service: PaperService):
+        self.db = db
+        self.pm = pm
+        self.paper_service = paper_service
+
+    # ------------------------------------------------------------------
+    # delete_project
+    # ------------------------------------------------------------------
+
+    def delete_project(self, name: str) -> dict:
+        """Delete a project atomically.
+
+        Sequence: paper cleanup -> snapshot members -> delete members (reversible)
+        -> pm.delete (irreversible, last). Rollback members if pm.delete fails.
+        """
+        deleted_papers = self.paper_service.cleanup_project_papers(name)
+
+        snapshot = [
+            {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
+            for m in self.db.list_project_members(name)
+        ]
+
+        self.db.delete_project_members(name)
+
+        try:
+            deleted = self.pm.delete(name)
+        except Exception:
+            self.db.restore_project_members(snapshot)
+            raise
+
+        return {"deleted": deleted, "deleted_papers": deleted_papers}
+
+    # ------------------------------------------------------------------
+    # remove_member
+    # ------------------------------------------------------------------
+
+    def remove_member(
+        self, project_name: str, user_id: int, *, new_creator_id: int | None = None,
+    ) -> dict:
+        """Remove a member from a project atomically.
+
+        Case A: Non-creator — single remove.
+        Case B: Creator with remaining members — transfer then remove, rollback on failure.
+        Case C: Last member — delegate to delete_project.
+        """
+        is_creator = self.db.is_project_creator(project_name, user_id)
+
+        if not is_creator:
+            # Case A: non-creator
+            self.db.remove_project_member(project_name, user_id)
+            return {"removed": user_id}
+
+        # Creator removal — check remaining members BEFORE removing
+        members = self.db.list_project_members(project_name)
+        other_members = [m for m in members if m["id"] != user_id]
+
+        if other_members:
+            # Case B: creator with remaining members — transfer then remove
+            if new_creator_id is not None:
+                chosen = next((m for m in other_members if m["id"] == new_creator_id), None)
+                if chosen is None:
+                    from fastapi import HTTPException
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Requested new creator {new_creator_id} is not a member of this project",
+                    )
+                new_creator = chosen
+            else:
+                new_creator = other_members[0]
+
+            self.db.transfer_creator(project_name, new_creator["id"])
+            try:
+                self.db.remove_project_member(project_name, user_id)
+            except Exception:
+                self.db.transfer_creator(project_name, user_id)
+                raise
+            return {"removed": user_id, "new_creator": new_creator["username"]}
+
+        # Case C: last member — delegate to delete_project
+        result = self.delete_project(project_name)
+        return {"removed": user_id, "project_deleted": True, "deleted_papers": result["deleted_papers"]}
+
+    # ------------------------------------------------------------------
+    # transfer_creator
+    # ------------------------------------------------------------------
+
+    def transfer_creator(
+        self,
+        project_name: str,
+        new_creator_id: int,
+        caller_user_id: int,
+        *,
+        caller_is_creator: bool,
+        caller_is_admin: bool,
+    ) -> dict:
+        """Transfer project ownership. Remove caller if they are creator (non-admin)."""
+        self.db.transfer_creator(project_name, new_creator_id)
+
+        caller_removed = caller_is_creator and not caller_is_admin
+        if caller_removed:
+            try:
+                self.db.remove_project_member(project_name, caller_user_id)
+            except Exception:
+                self.db.transfer_creator(project_name, caller_user_id)
+                raise
+
+        new_creator = self.db.get_user(new_creator_id)
+        return {"new_creator": new_creator["username"], "caller_removed": caller_removed}
+
+    # ------------------------------------------------------------------
+    # delete_user
+    # ------------------------------------------------------------------
+
+    def delete_user(self, user_id: int) -> dict:
+        """Delete a user atomically with full rollback on failure.
+
+        Phase 1: Plan — classify projects into transfers and solo_projects.
+        Phase 2: Execute all mutations in one try block with rollback tracking.
+        Phase 3: Commit staged deletes (best-effort, post user deletion).
+        """
+        # Phase 1: Plan
+        transfers: list[dict] = []  # {"project_name", "new_creator_id"}
+        solo_projects: list[str] = []
+
+        for project_name in self.db.get_created_projects(user_id):
+            members = self.db.list_project_members(project_name)
+            other_members = [m for m in members if m["id"] != user_id]
+            if other_members:
+                transfers.append({"project_name": project_name, "new_creator_id": other_members[0]["id"]})
+            else:
+                solo_projects.append(project_name)
+
+        # Phase 2: Execute with rollback tracking
+        completed_transfers: list[dict] = []  # for rollback
+        solo_snapshots: list[dict] = []  # {"name", "members_snapshot", "staged_path"}
+        deleted_projects: list[str] = []
+
+        try:
+            # 2a: Execute all transfers
+            for t in transfers:
+                self.db.transfer_creator(t["project_name"], t["new_creator_id"])
+                completed_transfers.append(t)
+
+            # 2b: For each solo project
+            for name in solo_projects:
+                snapshot = [
+                    {"project_name": name, "user_id": m["id"], "is_creator": m["is_creator"]}
+                    for m in self.db.list_project_members(name)
+                ]
+                # Track immediately for rollback before any mutations
+                entry = {"name": name, "members_snapshot": snapshot, "staged_path": None}
+                solo_snapshots.append(entry)
+
+                self.paper_service.cleanup_project_papers(name)
+                self.db.delete_project_members(name)
+                staged = self.pm.stage_delete(name)
+                entry["staged_path"] = staged
+                self.pm.delete_papers_metadata(name)
+                deleted_projects.append(name)
+
+            # 2c: Final irreversible step
+            self.db.delete_user(user_id)
+
+        except Exception:
+            # Rollback all solo project staging
+            for s in reversed(solo_snapshots):
+                if s["staged_path"]:
+                    self.pm.rollback_delete(s["name"], s["staged_path"])
+                self.db.restore_project_members(s["members_snapshot"])
+
+            # Rollback all transfers
+            for t in reversed(completed_transfers):
+                try:
+                    self.db.transfer_creator(t["project_name"], user_id)
+                except Exception as rb_err:
+                    logger.error("Rollback transfer_creator(%s) failed: %s", t["project_name"], rb_err)
+
+            raise
+
+        # Phase 3: Commit staged deletes (best-effort)
+        for s in solo_snapshots:
+            if s["staged_path"]:
+                try:
+                    self.pm.commit_delete(s["staged_path"])
+                except Exception as e:
+                    logger.error("Commit staged delete for %s failed: %s", s["name"], e)
+
+        return {"deleted_user_id": user_id, "deleted_projects": deleted_projects}

@@ -59,6 +59,38 @@ class ProjectManager:
             return True
         return False
 
+    def delete_directory(self, name: str) -> bool:
+        """Delete only the filesystem directory. No metadata side effects."""
+        project_dir = self._dir / name
+        if project_dir.exists():
+            shutil.rmtree(project_dir)
+            return True
+        return False
+
+    def delete_papers_metadata(self, name: str) -> None:
+        """Delete project paper rows from MetadataDB."""
+        self._db.project_delete_all_papers(name)
+
+    def stage_delete(self, name: str) -> Path | None:
+        """Rename project directory to staging path. Reversible."""
+        project_dir = self._dir / name
+        if not project_dir.exists():
+            return None
+        staged = project_dir.with_name(f".deleting-{name}")
+        project_dir.rename(staged)
+        return staged
+
+    def commit_delete(self, staged: Path) -> None:
+        """Permanently remove a staged directory."""
+        if staged.exists():
+            shutil.rmtree(staged)
+
+    def rollback_delete(self, name: str, staged: Path) -> None:
+        """Restore a staged directory to its original name."""
+        original = self._dir / name
+        if staged.exists() and not original.exists():
+            staged.rename(original)
+
     # -- Paper methods (SQLite via MetadataDB) --
 
     def add_paper(self, project: str, paper: dict) -> None:

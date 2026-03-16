@@ -12,6 +12,7 @@ from backend.ingestion.dependencies import get_auth_db, get_catalog, get_ingesti
 from backend.ingestion.parser import ParsedDocument
 from backend.ingestion.router import add_by_doi, upload_pdf
 from backend.paper_service import PaperService
+from backend.project_service import ProjectLifecycleService
 from backend.management.router import (
     AddMemberRequest,
     CreateProjectRequest,
@@ -36,7 +37,6 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
 
 class TestProjectRegressions:
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_remove_creator_transfer_failure_does_not_strip_creator_first(self, tmp_path):
         """Creator removal should not leave the project creatorless if reassignment fails."""
         from backend.management.projects import ProjectManager
@@ -51,8 +51,13 @@ class TestProjectRegressions:
         db.add_project_member("proj", creator["id"], is_creator=True)
         db.add_project_member("proj", member["id"])
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
              patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(db, "transfer_creator", side_effect=RuntimeError("transfer failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
@@ -66,7 +71,6 @@ class TestProjectRegressions:
         assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
 
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_remove_last_creator_does_not_leave_project_creatorless_if_delete_fails(self, tmp_path):
         """Deleting the last creator/member should not remove them before project deletion succeeds."""
         from backend.management.projects import ProjectManager
@@ -79,10 +83,13 @@ class TestProjectRegressions:
         creator = db.create_user("creator", "secretpw")
         db.add_project_member("proj", creator["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
-             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
@@ -138,9 +145,13 @@ class TestProjectRegressions:
         db.add_project_member("proj", creator["id"], is_creator=True)
         db.add_project_member("proj", member["id"])
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
-             patch("backend.management.router._require_project_exists", return_value=None):
+             patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service):
             with pytest.raises(HTTPException) as excinfo:
                 await remove_member(
                     "proj",
@@ -153,7 +164,6 @@ class TestProjectRegressions:
         assert "new creator" in excinfo.value.detail.lower()
 
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_transfer_creator_does_not_change_owner_if_creator_leave_step_fails(self, tmp_path):
         """Transfer endpoint should not commit the new creator if removing the old creator fails."""
         from backend.management.projects import ProjectManager
@@ -168,9 +178,12 @@ class TestProjectRegressions:
         db.add_project_member("proj", creator["id"], is_creator=True)
         db.add_project_member("proj", member["id"])
 
+        mock_ps = MagicMock()
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
             with pytest.raises(RuntimeError):
                 await transfer_creator(
@@ -197,9 +210,13 @@ class TestProjectRegressions:
         db.add_project_member("proj", creator["id"], is_creator=True)
         db.add_project_member("proj", member["id"])
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(db, "remove_project_member", side_effect=RuntimeError("leave failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
@@ -213,7 +230,6 @@ class TestProjectRegressions:
         assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
 
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_delete_project_does_not_drop_project_before_membership_cleanup_succeeds(self, tmp_path):
         """Project deletion should not remove the project directory before membership cleanup succeeds."""
         from backend.management.projects import ProjectManager
@@ -226,10 +242,13 @@ class TestProjectRegressions:
         creator = db.create_user("creator", "secretpw")
         db.add_project_member("proj", creator["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
-             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(db, "delete_project_members", side_effect=RuntimeError("member cleanup failed")):
             with pytest.raises(RuntimeError):
                 await delete_project(
@@ -254,10 +273,13 @@ class TestProjectRegressions:
         creator = db.create_user("creator", "secretpw")
         db.add_project_member("proj", creator["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
-             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
             with pytest.raises(RuntimeError):
                 await delete_project(
@@ -270,7 +292,6 @@ class TestProjectRegressions:
         assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
 
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_remove_last_creator_does_not_drop_project_before_membership_cleanup_succeeds(self, tmp_path):
         """Last-member removal should not delete the project before membership cleanup succeeds."""
         from backend.management.projects import ProjectManager
@@ -283,10 +304,13 @@ class TestProjectRegressions:
         creator = db.create_user("creator", "secretpw")
         db.add_project_member("proj", creator["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
-             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(db, "delete_project_members", side_effect=RuntimeError("member cleanup failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(
@@ -301,7 +325,6 @@ class TestProjectRegressions:
         assert any(m["id"] == creator["id"] and m["is_creator"] for m in members), members
 
     @pytest.mark.anyio
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     async def test_remove_last_creator_does_not_delete_memberships_before_project_delete_succeeds(self, tmp_path):
         """Last-member removal should not clear memberships if project deletion aborts."""
         from backend.management.projects import ProjectManager
@@ -314,10 +337,13 @@ class TestProjectRegressions:
         creator = db.create_user("creator", "secretpw")
         db.add_project_member("proj", creator["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.management.router.get_auth_db", return_value=db), \
-             patch("backend.management.router.get_project_manager", return_value=pm), \
              patch("backend.management.router._require_project_exists", return_value=None), \
-             patch("backend.management.router.cleanup_project_papers", return_value=0), \
+             patch("backend.management.router.get_project_service", return_value=service), \
              patch.object(pm, "delete", side_effect=RuntimeError("pm delete failed")):
             with pytest.raises(RuntimeError):
                 await remove_member(

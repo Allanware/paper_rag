@@ -213,7 +213,7 @@ class TestDeleteUserProjectCleanup:
         user_id = me_resp.json()["id"]
 
         # Mock the cleanup function to verify it's called
-        with patch("backend.auth.router.cleanup_project_papers") as mock_cleanup:
+        with patch("backend.paper_service.PaperService.cleanup_project_papers") as mock_cleanup:
             mock_cleanup.return_value = 0
             resp = await client.delete(f"/auth/users/{user_id}", headers=_auth(admin))
 
@@ -240,7 +240,7 @@ class TestDeleteUserProjectCleanup:
         me_resp = await client.get("/auth/me", headers=_auth(owner))
         owner_id = me_resp.json()["id"]
 
-        with patch("backend.auth.router.cleanup_project_papers") as mock_cleanup:
+        with patch("backend.paper_service.PaperService.cleanup_project_papers") as mock_cleanup:
             resp = await client.delete(f"/auth/users/{owner_id}", headers=_auth(admin))
 
         assert resp.status_code == 200
@@ -509,7 +509,7 @@ class TestKickLastMemberCleanup:
         )).json()
         creator_id = next(m["id"] for m in members if m["username"] == "kickclean_owner")
 
-        with patch("backend.management.router.cleanup_project_papers") as mock_cleanup:
+        with patch("backend.paper_service.PaperService.cleanup_project_papers") as mock_cleanup:
             mock_cleanup.return_value = 2
             resp = await client.delete(
                 f"/projects/kickclean-proj/members/{creator_id}",

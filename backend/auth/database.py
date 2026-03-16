@@ -237,6 +237,14 @@ class AuthDB:
             self._conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
             self._conn.commit()
 
+    def restore_project_members(self, snapshot: list[dict]) -> None:
+        """Re-add members from a snapshot (rollback helper)."""
+        for m in snapshot:
+            try:
+                self.add_project_member(m["project_name"], m["user_id"], is_creator=m["is_creator"])
+            except (ValueError, Exception):
+                pass
+
     def get_created_projects(self, user_id: int) -> list[str]:
         with self._lock:
             rows = self._conn.execute(

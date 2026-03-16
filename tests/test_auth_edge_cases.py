@@ -25,6 +25,7 @@ from backend.auth.router import RegisterRequest, delete_user, register
 from backend.auth.tokens import create_token, decode_token
 from backend.config import settings
 from backend.main import app
+from backend.project_service import ProjectLifecycleService
 from backend.retrieval.router import QueryRequest, query
 
 
@@ -243,7 +244,6 @@ class TestLoginRegistrationEdges:
 
 
 class TestDeleteUserRollback:
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     def test_delete_user_does_not_partially_transfer_projects_when_later_cleanup_fails(self, tmp_path):
         """User deletion should not mutate earlier owned projects if a later project cleanup aborts."""
         from backend.ingestion.dependencies import reset
@@ -262,14 +262,16 @@ class TestDeleteUserRollback:
         db.add_project_member("proj-a", other["id"])
         db.add_project_member("proj-b", target["id"], is_creator=True)
 
+        mock_ps = MagicMock()
         def cleanup(name: str) -> int:
             if name == "proj-b":
                 raise RuntimeError("cleanup failed")
             return 0
+        mock_ps.cleanup_project_papers.side_effect = cleanup
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
 
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", side_effect=cleanup):
+             patch("backend.auth.router.get_project_service", return_value=service):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
 
@@ -295,9 +297,12 @@ class TestDeleteUserRollback:
         db.add_project_member("shared", target["id"], is_creator=True)
         db.add_project_member("shared", other["id"])
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
              patch.object(db, "transfer_creator", side_effect=RuntimeError("transfer failed")):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
@@ -306,7 +311,6 @@ class TestDeleteUserRollback:
         assert pm.get("solo") is not None
         assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo"))
 
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     def test_delete_user_does_not_partially_transfer_multiple_projects_when_a_later_transfer_fails(self, tmp_path):
         """Creator transfers across multiple projects should not commit partially before user deletion succeeds."""
         from backend.ingestion.dependencies import reset
@@ -332,9 +336,12 @@ class TestDeleteUserRollback:
                 raise RuntimeError("transfer failed")
             original_transfer(project_name, new_creator_id)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
              patch.object(db, "transfer_creator", side_effect=flaky_transfer):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
@@ -343,7 +350,6 @@ class TestDeleteUserRollback:
         members_a = db.list_project_members("proj-a")
         assert any(m["id"] == target["id"] and m["is_creator"] for m in members_a), members_a
 
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     def test_delete_user_does_not_change_project_ownership_if_final_user_delete_fails(self, tmp_path):
         """Project transfers should not be committed if the final user delete step fails."""
         from backend.ingestion.dependencies import reset
@@ -360,9 +366,12 @@ class TestDeleteUserRollback:
         db.add_project_member("proj", target["id"], is_creator=True)
         db.add_project_member("proj", other["id"])
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
              patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
@@ -371,7 +380,6 @@ class TestDeleteUserRollback:
         members = db.list_project_members("proj")
         assert any(m["id"] == target["id"] and m["is_creator"] for m in members), members
 
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     def test_delete_user_does_not_partially_delete_multiple_solo_projects_when_later_delete_fails(self, tmp_path):
         """Deleting one solo project should not commit if a later solo-project delete aborts."""
         from backend.ingestion.dependencies import reset
@@ -387,17 +395,20 @@ class TestDeleteUserRollback:
             pm.create(project_name, "")
             db.add_project_member(project_name, target["id"], is_creator=True)
 
-        original_delete = pm.delete
+        original_stage = pm.stage_delete
 
-        def flaky_delete(project_name: str) -> bool:
+        def flaky_stage(project_name: str):
             if project_name == "solo-b":
-                raise RuntimeError("delete failed")
-            return original_delete(project_name)
+                raise RuntimeError("stage delete failed")
+            return original_stage(project_name)
+
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
 
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
-             patch.object(pm, "delete", side_effect=flaky_delete):
+             patch("backend.auth.router.get_project_service", return_value=service), \
+             patch.object(pm, "stage_delete", side_effect=flaky_stage):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
 
@@ -407,7 +418,6 @@ class TestDeleteUserRollback:
         assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo-a"))
         assert any(m["id"] == target["id"] and m["is_creator"] for m in db.list_project_members("solo-b"))
 
-    @pytest.mark.xfail(reason="Requires ProjectService refactoring for atomic lifecycle operations")
     def test_delete_user_does_not_delete_solo_projects_if_final_user_delete_fails(self, tmp_path):
         """Solo projects should remain intact if the final DELETE users step fails."""
         from backend.ingestion.dependencies import reset
@@ -422,9 +432,12 @@ class TestDeleteUserRollback:
         pm.create("solo", "")
         db.add_project_member("solo", target["id"], is_creator=True)
 
+        mock_ps = MagicMock()
+        mock_ps.cleanup_project_papers.return_value = 0
+        service = ProjectLifecycleService(db=db, pm=pm, paper_service=mock_ps)
+
         with patch("backend.auth.router.get_auth_db", return_value=db), \
-             patch("backend.auth.router.get_project_manager", return_value=pm), \
-             patch("backend.auth.router.cleanup_project_papers", return_value=0), \
+             patch("backend.auth.router.get_project_service", return_value=service), \
              patch.object(db, "delete_user", side_effect=RuntimeError("final delete failed")):
             with pytest.raises(RuntimeError):
                 delete_user(target["id"], {"sub": 999, "username": "admin", "is_admin": True})
