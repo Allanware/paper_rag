@@ -778,9 +778,10 @@ class TestIngestionErrorRegressions:
         assert result.warnings
 
     @pytest.mark.anyio
-    async def test_success_log_write_failure_does_not_allow_duplicate_reingest(self, tmp_path):
-        """If the final success-log write fails, the DOI should not become ingestable again."""
-        from backend.models import CoreScope
+    async def test_success_log_write_failure_allows_clean_reingest(self, tmp_path):
+        """If the final success-log write fails and chunks are rolled back,
+        the DOI should be cleanly re-ingestable."""
+        from backend.models import CoreScope, IngestResult
 
         class _Store:
             def __init__(self):
@@ -811,6 +812,8 @@ class TestIngestionErrorRegressions:
             def delete_paper(self, paper_id):
                 return 1 if self._papers.pop(paper_id, None) else 0
 
+        fail_count = 0
+
         class _Log:
             def get_by_doi(self, doi):
                 return None
@@ -825,7 +828,9 @@ class TestIngestionErrorRegressions:
                 return None
 
             def record(self, entry):
-                if entry.status == "success":
+                nonlocal fail_count
+                if entry.status == "success" and fail_count == 0:
+                    fail_count += 1
                     raise RuntimeError("log write failed")
 
             def delete(self, doi):
@@ -858,12 +863,221 @@ class TestIngestionErrorRegressions:
             with pytest.raises(RuntimeError):
                 await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/log-fail")
 
-            # Second call detects orphaned chunks and returns duplicate
-            from backend.models import DuplicateResult
+            # After rollback, chunks are gone — reingest succeeds cleanly
             second = await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/log-fail")
-            assert isinstance(second, DuplicateResult)
+            assert isinstance(second, IngestResult)
 
-        assert store.add_calls == 1
+        assert store.add_calls == 2
+
+    @pytest.mark.anyio
+    async def test_success_log_write_failure_rolls_back_stored_chunks(self, tmp_path):
+        """A final success-log write failure should not leave hidden stored chunks behind."""
+        from backend.models import CoreScope
+
+        class _Store:
+            def __init__(self):
+                self._papers: dict[str, dict] = {}
+
+            def find_paper_by_doi(self, doi):
+                for paper in self._papers.values():
+                    if paper["paper_doi"] == doi:
+                        return paper
+                return None
+
+            def add_chunks(self, _texts, metadatas):
+                meta = metadatas[0]
+                self._papers[meta.paper_id] = {
+                    "paper_id": meta.paper_id,
+                    "paper_title": meta.paper_title,
+                    "paper_authors": meta.paper_authors,
+                    "paper_year": meta.paper_year,
+                    "paper_doi": meta.paper_doi,
+                    "paper_journal": meta.paper_journal,
+                    "projects": list(meta.projects),
+                    "chunk_count": len(metadatas),
+                }
+                return [f"{meta.paper_id}::chunk0"]
+
+            def delete_paper(self, paper_id):
+                return 1 if self._papers.pop(paper_id, None) else 0
+
+        class _Log:
+            def get_by_doi(self, doi):
+                return None
+
+            def try_claim(self, doi):
+                return True
+
+            def force_claim(self, doi):
+                return True
+
+            def force_release(self, doi):
+                return None
+
+            def record(self, entry):
+                if entry.status == "success":
+                    raise RuntimeError("log write failed")
+
+            def delete(self, doi):
+                return True
+
+        pdf = tmp_path / "log-fail-rollback.pdf"
+        pdf.write_bytes(b"%PDF-fake")
+
+        store = _Store()
+        service = PaperService(
+            store=store,
+            log=_Log(),
+            catalog=MagicMock(),
+            pm=MagicMock(),
+            auth_db=MagicMock(),
+        )
+
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed("10.1234/log-fail-rollback", "Paper")), \
+             patch(
+                 "backend.paper_service.resolve_doi",
+                 new_callable=AsyncMock,
+                 return_value={
+                     "doi": "10.1234/log-fail-rollback",
+                     "title": "Paper",
+                     "authors": ["Author A"],
+                     "year": 2025,
+                     "journal": "J",
+                 },
+             ):
+            with pytest.raises(RuntimeError):
+                await service.ingest_pdf(pdf, CoreScope(), doi="10.1234/log-fail-rollback")
+
+        assert store.find_paper_by_doi("10.1234/log-fail-rollback") is None
+
+    def test_shared_route_does_not_publish_project_metadata_when_store_update_touches_zero_chunks(self):
+        """Sharing should fail if no chunk metadata was actually updated."""
+        from backend.models import ProjectScope, SharedResult
+
+        store = MagicMock()
+        store.add_project_to_paper.return_value = 0
+        pm = MagicMock()
+        service = PaperService(store=store, log=MagicMock(), catalog=MagicMock(), pm=pm, auth_db=MagicMock())
+        outcome = SharedResult(
+            paper_id="paper-1",
+            title="Paper",
+            chunks=3,
+            doi="10.1234/shared-zero",
+            authors="Author A, 2025",
+            year=2025,
+            journal="J",
+            message="shared",
+        )
+
+        with pytest.raises(RuntimeError):
+            service.route_paper(outcome, scope=ProjectScope("proj-x"))
+
+        pm.add_paper.assert_not_called()
+
+    def test_move_to_core_does_not_publish_catalog_metadata_when_store_update_touches_zero_chunks(self):
+        """Move-to-core should fail if no chunk metadata was actually updated."""
+        from backend.models import MovedToCoreResult, CoreScope
+
+        store = MagicMock()
+        store.move_paper_to_core.return_value = 0
+        catalog = MagicMock()
+        pm = MagicMock()
+        service = PaperService(store=store, log=MagicMock(), catalog=catalog, pm=pm, auth_db=MagicMock())
+        outcome = MovedToCoreResult(
+            paper_id="paper-1",
+            title="Paper",
+            chunks=3,
+            doi="10.1234/move-zero",
+            authors="Author A, 2025",
+            year=2025,
+            journal="J",
+            previous_projects=["proj-x"],
+            message="moved",
+        )
+
+        with pytest.raises(RuntimeError):
+            service.route_paper(outcome, scope=CoreScope())
+
+        catalog.append.assert_not_called()
+        pm.remove_paper_from_all.assert_not_called()
+
+    def test_shared_scoped_delete_does_not_report_success_when_store_update_touches_zero_chunks(self):
+        """Scoped delete should fail and preserve metadata if no chunk metadata was updated."""
+        class _Store:
+            def list_papers(self):
+                return [{"paper_id": "paper-1", "paper_doi": "10.1234/delete-zero"}]
+
+            def find_paper_by_doi(self, doi):
+                return {"projects": ["proj-x", "proj-y"]}
+
+            def remove_project_from_paper(self, paper_id, project):
+                return 0
+
+        class _PM:
+            def __init__(self):
+                self.entries = {"proj-x": [{"doi": "10.1234/delete-zero", "title": "Paper"}]}
+
+            def get_papers(self, project):
+                return list(self.entries.get(project, []))
+
+            def remove_paper(self, project, doi):
+                self.entries[project] = [p for p in self.entries.get(project, []) if p["doi"] != doi]
+
+            def add_paper(self, project, entry):
+                self.entries.setdefault(project, []).append(entry)
+
+        class _AuthDB:
+            def is_project_member(self, project, user_id):
+                return True
+
+        pm = _PM()
+        service = PaperService(
+            store=_Store(),
+            log=MagicMock(),
+            catalog=MagicMock(),
+            pm=pm,
+            auth_db=_AuthDB(),
+        )
+
+        with pytest.raises(RuntimeError):
+            service.delete_paper("paper-1", project="proj-x", user={"sub": 1, "is_admin": False})
+
+        assert pm.entries["proj-x"] == [{"doi": "10.1234/delete-zero", "title": "Paper"}]
+
+    def test_full_delete_does_not_strip_metadata_when_store_deletes_zero_chunks(self):
+        """Full delete should fail before metadata cleanup if no chunks were actually removed."""
+        class _Store:
+            def list_papers(self):
+                return [{"paper_id": "paper-1", "paper_doi": "10.1234/full-delete-zero"}]
+
+            def find_paper_by_doi(self, doi):
+                return {"projects": ["proj-x"]}
+
+            def delete_paper(self, paper_id):
+                return 0
+
+        log = MagicMock()
+        catalog = MagicMock()
+        pm = MagicMock()
+
+        class _AuthDB:
+            def is_project_member(self, project, user_id):
+                return True
+
+        service = PaperService(
+            store=_Store(),
+            log=log,
+            catalog=catalog,
+            pm=pm,
+            auth_db=_AuthDB(),
+        )
+
+        with pytest.raises(RuntimeError):
+            service.delete_paper("paper-1", user={"sub": 1, "is_admin": False})
+
+        log.delete.assert_not_called()
+        catalog.remove.assert_not_called()
+        pm.remove_paper_from_all.assert_not_called()
 
     @pytest.mark.anyio
     async def test_add_by_doi_invalid_doi_raises_400(self):

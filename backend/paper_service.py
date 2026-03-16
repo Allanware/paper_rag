@@ -298,15 +298,23 @@ class PaperService:
         if force_old_paper_id:
             self.log.force_release(doi)
 
-        self.log.record(IngestionRecord(
-            doi=doi,
-            paper_id=paper_id,
-            status="success",
-            chunk_count=len(chunks),
-            title=paper.title,
-            filename=pdf_path.name,
-            warnings=warnings,
-        ))
+        try:
+            self.log.record(IngestionRecord(
+                doi=doi,
+                paper_id=paper_id,
+                status="success",
+                chunk_count=len(chunks),
+                title=paper.title,
+                filename=pdf_path.name,
+                warnings=warnings,
+            ))
+        except Exception:
+            # Roll back stored chunks so they don't become invisible orphans
+            try:
+                self.store.delete_paper(paper_id)
+            except Exception as rb_err:
+                logger.error("Rollback delete_paper(%s) after log failure: %s", paper_id, rb_err)
+            raise
 
         # Store force context for cleanup/rollback after routing
         if force_old_paper_id:
@@ -344,7 +352,9 @@ class PaperService:
         core = isinstance(scope, CoreScope)
 
         if isinstance(result, MovedToCoreResult):
-            self.store.move_paper_to_core(result.paper_id)
+            updated = self.store.move_paper_to_core(result.paper_id)
+            if updated == 0:
+                raise RuntimeError(f"move_paper_to_core updated 0 chunks for {result.paper_id}")
             entry = self._build_catalog_entry_from_outcome(result)
             try:
                 if entry:
@@ -373,7 +383,9 @@ class PaperService:
         if isinstance(result, SharedResult):
             if not project:
                 return
-            self.store.add_project_to_paper(result.paper_id, project)
+            updated = self.store.add_project_to_paper(result.paper_id, project)
+            if updated == 0:
+                raise RuntimeError(f"add_project_to_paper updated 0 chunks for {result.paper_id}")
             entry = self._build_catalog_entry_from_outcome(result)
             try:
                 if entry:
@@ -801,7 +813,9 @@ class PaperService:
             )
             self.pm.remove_paper(project, paper_doi)
             try:
-                self.store.remove_project_from_paper(paper_id, project)
+                removed = self.store.remove_project_from_paper(paper_id, project)
+                if removed == 0:
+                    raise RuntimeError(f"remove_project_from_paper updated 0 chunks for {paper_id}")
             except Exception:
                 # Roll back: re-add the project metadata entry
                 if old_entry:
@@ -821,6 +835,8 @@ class PaperService:
         # If chunk deletion fails, metadata stays intact and the paper
         # remains fully searchable.
         count = self.store.delete_paper(paper_id)
+        if count == 0:
+            raise RuntimeError(f"delete_paper removed 0 chunks for {paper_id}")
 
         cleanup_warnings: list[str] = []
         if paper_doi:

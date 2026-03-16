@@ -72,12 +72,12 @@ class BM25Index:
 
     def delete_by_prefix(self, prefix: str):
         """Delete all documents whose ID starts with prefix."""
+        self._deleted_prefixes.add(prefix)
         to_remove = {id_ for id_ in self._ids if id_.startswith(prefix)}
         if to_remove:
-            self._deleted_prefixes.add(prefix)
             self._remove_ids(to_remove)
             self._rebuild_bm25()
-            self._save()
+        self._save()
 
     def _remove_ids(self, ids_to_remove: set[str]):
         keep = [

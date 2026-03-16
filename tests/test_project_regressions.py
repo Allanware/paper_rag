@@ -36,6 +36,20 @@ def _parsed(doi: str, title: str) -> ParsedDocument:
 
 
 class TestProjectRegressions:
+    def test_project_manager_create_cleans_up_directory_if_config_write_fails(self, tmp_path):
+        """A failed config write should not leave an orphaned project directory behind."""
+        from backend.management.projects import ProjectManager
+        from backend.metadata_db import MetadataDB
+
+        pm = ProjectManager(tmp_path / "projects", MetadataDB(tmp_path / "meta.db"))
+
+        with patch("pathlib.Path.write_text", side_effect=OSError("disk full")):
+            with pytest.raises(OSError):
+                pm.create("orphan", "")
+
+        assert pm.get("orphan") is None
+        assert not (tmp_path / "projects" / "orphan").exists()
+
     @pytest.mark.anyio
     async def test_remove_creator_transfer_failure_does_not_strip_creator_first(self, tmp_path):
         """Creator removal should not leave the project creatorless if reassignment fails."""

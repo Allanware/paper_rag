@@ -110,6 +110,22 @@ def test_persisted_delete_by_prefix_removes_ids_from_disk(tmp_path):
     assert "p2::chunk0" in ids
 
 
+def test_stale_worker_delete_by_prefix_does_not_leave_deleted_ids_on_disk(tmp_path):
+    path = tmp_path / "bm25.json"
+    stale_worker = BM25Index(persist_path=path)
+    writer = BM25Index(persist_path=path)
+
+    writer.add(["p1::chunk0"], ["alpha beta"])
+    stale_worker.delete_by_prefix("p1::")
+    stale_worker.add(["p2::chunk0"], ["gamma delta"])
+
+    reloaded = BM25Index(persist_path=path)
+    ids = {doc_id for doc_id, _score in reloaded.search("alpha gamma", top_k=10)}
+
+    assert "p1::chunk0" not in ids
+    assert "p2::chunk0" in ids
+
+
 def test_rebuild_bm25_index_removes_stale_persisted_ids(tmp_path):
     path = tmp_path / "bm25.json"
     idx = BM25Index(persist_path=path)

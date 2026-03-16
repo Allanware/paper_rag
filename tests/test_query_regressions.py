@@ -28,6 +28,11 @@ class TestQueryRegressions:
         with pytest.raises(ValidationError):
             QueryRequest(question="test?", top_k=-1)
 
+    def test_query_request_rejects_excessive_top_k(self):
+        """Huge top_k values should be rejected at request-model validation."""
+        with pytest.raises(ValidationError):
+            QueryRequest(question="test?", top_k=1_000_000)
+
     @pytest.mark.anyio
     async def test_query_verifier_failure_falls_back_to_unverified_answer(self):
         """Citation-verifier outages should not 500 the whole query pipeline."""

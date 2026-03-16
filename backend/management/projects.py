@@ -31,7 +31,11 @@ class ProjectManager:
             "description": description,
             "created_date": datetime.now(timezone.utc).isoformat(),
         }
-        (project_dir / "config.json").write_text(json.dumps(config, indent=2))
+        try:
+            (project_dir / "config.json").write_text(json.dumps(config, indent=2))
+        except Exception:
+            shutil.rmtree(project_dir, ignore_errors=True)
+            raise
         return config
 
     def list_all(self) -> list[dict]:

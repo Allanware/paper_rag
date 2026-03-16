@@ -211,6 +211,13 @@ class AuthDB:
 
     def transfer_creator(self, project_name: str, new_creator_id: int) -> None:
         with self._lock:
+            # Verify target is a member before clearing current creator
+            cur = self._conn.execute(
+                "SELECT 1 FROM project_members WHERE project_name = ? AND user_id = ?",
+                (project_name, new_creator_id),
+            )
+            if cur.fetchone() is None:
+                raise ValueError(f"User {new_creator_id} is not a member of project '{project_name}'")
             self._conn.execute(
                 "UPDATE project_members SET is_creator = 0 WHERE project_name = ?",
                 (project_name,),

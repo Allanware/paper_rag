@@ -136,6 +136,21 @@ def test_transfer_creator(db):
     assert db.is_project_creator("proj", bob["id"]) is True
 
 
+def test_transfer_creator_does_not_clear_existing_creator_when_target_missing(db):
+    alice = db.create_user("alice", "pw")
+    bob = db.create_user("bob", "pw")
+    db.add_project_member("proj", alice["id"], is_creator=True)
+    db.add_project_member("proj", bob["id"])
+
+    try:
+        db.transfer_creator("proj", 999999)
+    except Exception:
+        pass
+
+    members = db.list_project_members("proj")
+    assert any(m["id"] == alice["id"] and m["is_creator"] for m in members), members
+
+
 def test_list_all_users_empty(db):
     assert db.list_all_users() == []
 
