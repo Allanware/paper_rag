@@ -11,12 +11,12 @@ class Settings(BaseSettings):
     llm_provider: str = "anthropic"
     gemini_api_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
-    llm_model: str = "claude-sonnet-4-6"
+    anthropic_model: str = "claude-sonnet-4-6"
     gemini_model: str = "gemini-3-flash-preview"
     llm_temperature: float = 0.1
     llm_max_output_tokens: int = 16384
     feedback_max_output_tokens: int = 1024
-    verifier_model: str = "claude-haiku-4-5-20251001"
+    anthropic_verifier_model: str = "claude-haiku-4-5-20251001"
     gemini_verifier_model: str = "gemini-3-flash-preview"
     verifier_max_output_tokens: int = 16384
     gemini_generation_thinking_level: str = "high"
@@ -70,13 +70,16 @@ class Settings(BaseSettings):
     def users_db_path(self) -> Path:
         return self.data_dir / "users.db"
 
-    @property
-    def active_llm_model(self) -> str:
-        return self.gemini_model if self.llm_provider == "gemini" else self.llm_model
+    def resolve_model(self, role: str, provider: str | None = None) -> str:
+        """Return the model name for the given role and provider.
 
-    @property
-    def active_verifier_model(self) -> str:
-        return self.gemini_verifier_model if self.llm_provider == "gemini" else self.verifier_model
+        ``provider`` defaults to ``llm_provider``. Pass ``"gemini"`` explicitly
+        to resolve the fallback model when the primary provider fails.
+        """
+        p = provider or self.llm_provider
+        if role == "verification":
+            return self.gemini_verifier_model if p == "gemini" else self.anthropic_verifier_model
+        return self.gemini_model if p == "gemini" else self.anthropic_model
 
     @property
     def has_anthropic_credentials(self) -> bool:

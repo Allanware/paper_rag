@@ -46,7 +46,6 @@ def generate_answer(question: str, results: list[SearchResult]) -> str:
     settings = backend.config.settings
     return generate_text(
         prompt=user_msg,
-        model=settings.active_llm_model,
         max_tokens=settings.llm_max_output_tokens,
         temperature=settings.llm_temperature,
         system_prompt=SYSTEM_PROMPT,

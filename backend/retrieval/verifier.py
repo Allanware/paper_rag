@@ -48,9 +48,7 @@ def verify_citations(answer: str, results: list[SearchResult]) -> str:
     settings = backend.config.settings
     return generate_text(
         prompt=VERIFY_PROMPT.format(answer=answer, evidence=evidence),
-        model=settings.active_verifier_model,
+        role="verification",
         max_tokens=settings.verifier_max_output_tokens,
         temperature=settings.llm_temperature,
-        system_prompt=None,
-        gemini_thinking_level=settings.gemini_verifier_thinking_level,
     )

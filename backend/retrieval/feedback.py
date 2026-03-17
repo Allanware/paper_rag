@@ -76,11 +76,9 @@ def self_feedback_loop(
         try:
             feedback_text = generate_text(
                 prompt=FEEDBACK_PROMPT.format(question=question, answer=answer),
-                model=settings.active_llm_model,
+                role="feedback",
                 max_tokens=settings.feedback_max_output_tokens,
                 temperature=settings.llm_temperature,
-                system_prompt=None,
-                gemini_thinking_level=settings.gemini_feedback_thinking_level,
             )
         except Exception:
             logger.warning("Feedback LLM call failed, stopping loop.", exc_info=True)

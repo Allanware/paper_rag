@@ -125,26 +125,35 @@ def _call_gemini(
     return _extract_gemini_text(response.json())
 
 
+def _gemini_thinking_level(role: str) -> str:
+    s = backend.config.settings
+    return {
+        "generation": s.gemini_generation_thinking_level,
+        "feedback": s.gemini_feedback_thinking_level,
+        "verification": s.gemini_verifier_thinking_level,
+    }.get(role, s.gemini_generation_thinking_level)
+
+
 def generate_text(
     *,
     prompt: str,
-    model: str,
+    role: str = "generation",
     system_prompt: str | None = None,
     max_tokens: int,
     temperature: float,
-    gemini_thinking_level: str | None = None,
 ) -> str:
     """Generate text using the configured LLM provider.
 
-    ``model`` is the model name for the active provider (use
-    ``settings.active_llm_model`` or ``settings.active_verifier_model``).
+    ``role`` drives model selection and all provider-specific knobs.
+    One of ``"generation"``, ``"feedback"``, or ``"verification"``.
 
     When ``llm_provider`` is ``"gemini"``, calls Gemini directly.
     When ``"anthropic"``, calls Anthropic first and falls back to Gemini
-    on failure (using ``settings.gemini_model`` as the fallback).
+    on failure using the role-appropriate Gemini model.
     """
     settings = backend.config.settings
-    thinking = gemini_thinking_level or settings.gemini_generation_thinking_level
+    model = settings.resolve_model(role)
+    thinking = _gemini_thinking_level(role)
 
     if settings.llm_provider == "gemini":
         if not settings.has_gemini_credentials:
@@ -173,11 +182,20 @@ def generate_text(
         except Exception:
             if not settings.has_gemini_credentials:
                 raise
+            fallback = settings.resolve_model(role, provider="gemini")
             logger.warning(
                 "Anthropic request failed for %s; falling back to Gemini model %s.",
                 model,
-                settings.gemini_model,
+                fallback,
                 exc_info=True,
+            )
+            return _call_gemini(
+                prompt=prompt,
+                model=fallback,
+                system_prompt=system_prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                thinking_level=thinking,
             )
 
     if not settings.has_gemini_credentials:
@@ -187,7 +205,7 @@ def generate_text(
 
     return _call_gemini(
         prompt=prompt,
-        model=settings.gemini_model,
+        model=settings.resolve_model(role, provider="gemini"),
         system_prompt=system_prompt,
         max_tokens=max_tokens,
         temperature=temperature,
