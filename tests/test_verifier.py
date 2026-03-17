@@ -1,4 +1,4 @@
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from backend.retrieval.verifier import verify_citations
 from backend.models import SearchResult
 
@@ -18,14 +18,10 @@ def test_verify_removes_unsupported_citation():
     ]
     answer = "FLIM lifetime is 0.4ns [Smith et al., 2023]. Also, something else [Fake et al., 2020]."
 
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="FLIM lifetime is 0.4ns [Smith et al., 2023].\n\nReferences:\n- Smith et al., 2023. FLIM Methods.")]
-
-    with patch("backend.retrieval.verifier.anthropic.Anthropic") as mock_cls:
-        mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
-        mock_cls.return_value = mock_client
-
+    with patch(
+        "backend.retrieval.verifier.generate_text",
+        return_value="FLIM lifetime is 0.4ns [Smith et al., 2023].\n\nReferences:\n- Smith et al., 2023. FLIM Methods.",
+    ):
         verified = verify_citations(answer, results)
 
     assert "[Fake et al., 2020]" not in verified

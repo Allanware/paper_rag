@@ -1,4 +1,4 @@
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from backend.retrieval.generator import generate_answer
 from backend.models import SearchResult
 
@@ -17,14 +17,10 @@ def test_generate_answer_includes_citations():
         ),
     ]
 
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="FLIM lifetime of free NADH is 0.4ns [Smith et al., 2023].\n\nReferences:\n- Smith et al., 2023. FLIM Methods.")]
-
-    with patch("backend.retrieval.generator.anthropic.Anthropic") as mock_cls:
-        mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
-        mock_cls.return_value = mock_client
-
+    with patch(
+        "backend.retrieval.generator.generate_text",
+        return_value="FLIM lifetime of free NADH is 0.4ns [Smith et al., 2023].\n\nReferences:\n- Smith et al., 2023. FLIM Methods.",
+    ):
         answer = generate_answer("What is the lifetime of free NADH?", results)
 
     assert "[Smith et al., 2023]" in answer

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import anthropic
-
 import backend.config
+from backend.llm import generate_text
 from backend.models import SearchResult
 
-VERIFY_PROMPT = """Review this answer for citation accuracy and reference consistency.
+VERIFY_PROMPT = """Review this answer for citation accuracy and reference consistency only.
 
 Answer:
 {answer}
@@ -23,7 +22,13 @@ Perform ALL of the following checks:
 
 4. METADATA ACCURACY CHECK: Ensure reference titles and author names in the References section match the evidence metadata above. Correct any mismatches.
 
-Do not add new information or claims. Output ONLY the corrected answer text with the same formatting, including the corrected References section. Do not include any preamble, commentary, or meta-text about your review process."""
+5. INLINE FORMAT CHECK: Every inline citation must be exactly in [Author et al., Year] format. Remove titles, commentary, numbering, or any extra text from inside citation brackets.
+
+6. REFERENCES FORMAT CHECK: The References section must contain plain entries like "Author et al., Year. Paper title." Do not use numeric prefixes like [1], and do not copy inline citation brackets into the References section.
+
+7. PRESERVATION RULE: Preserve all supported detail, math, structure, and wording wherever possible. Do NOT summarize, compress, or rewrite for concision. Make the smallest possible edits required to remove unsupported claims or fix citation/reference errors.
+
+Do not add new information or claims. Output ONLY the minimally edited corrected answer text with the same formatting, including the corrected References section. Do not include any preamble, commentary, or meta-text about your review process."""
 
 
 def verify_citations(answer: str, results: list[SearchResult]) -> str:
@@ -41,14 +46,11 @@ def verify_citations(answer: str, results: list[SearchResult]) -> str:
     evidence = "\n".join(evidence_parts)
 
     settings = backend.config.settings
-    client = settings.get_anthropic_client()
-    resp = client.messages.create(
-        model=settings.verifier_model,
-        max_tokens=4096,
+    return generate_text(
+        prompt=VERIFY_PROMPT.format(answer=answer, evidence=evidence),
+        model=settings.active_verifier_model,
+        max_tokens=settings.verifier_max_output_tokens,
         temperature=settings.llm_temperature,
-        messages=[{
-            "role": "user",
-            "content": VERIFY_PROMPT.format(answer=answer, evidence=evidence),
-        }],
+        system_prompt=None,
+        gemini_thinking_level=settings.gemini_verifier_thinking_level,
     )
-    return resp.content[0].text
