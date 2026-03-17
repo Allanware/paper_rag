@@ -1,4 +1,4 @@
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from backend.retrieval.feedback import _parse_feedback, _deduplicate_results, self_feedback_loop
 from backend.models import SearchResult
 
@@ -71,14 +71,7 @@ def test_feedback_loop_stops_on_no_gaps():
     """If LLM says NO_GAPS, loop stops without re-retrieval."""
     results = [_make_result("p1", 0)]
 
-    mock_response = MagicMock()
-    mock_response.content = [MagicMock(text="NO_GAPS")]
-
-    with patch("backend.retrieval.feedback.anthropic.Anthropic") as mock_cls:
-        mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
-        mock_cls.return_value = mock_client
-
+    with patch("backend.retrieval.feedback.generate_text", return_value="NO_GAPS"):
         answer, out_results = self_feedback_loop(
             "question", "answer text", results, max_rounds=1,
         )
@@ -91,23 +84,11 @@ def test_feedback_loop_retrieves_and_regenerates():
     """If LLM identifies gaps, loop retrieves new chunks and regenerates."""
     results = [_make_result("p1", 0)]
 
-    # First call: feedback identifies a gap
-    feedback_response = MagicMock()
-    feedback_response.content = [MagicMock(text="What is phasor analysis?")]
-
-    # Second call: generate_answer produces improved answer
-    gen_response = MagicMock()
-    gen_response.content = [MagicMock(text="Improved answer with phasor info.")]
-
-    mock_client = MagicMock()
-    mock_client.messages.create.side_effect = [feedback_response, gen_response]
-
     new_result = _make_result("p2", 0, text="Phasor analysis is...")
 
-    with patch("backend.retrieval.feedback.anthropic.Anthropic") as mock_cls, \
+    with patch("backend.retrieval.feedback.generate_text", return_value="What is phasor analysis?"), \
+         patch("backend.retrieval.feedback.generate_answer", return_value="Improved answer with phasor info."), \
          patch("backend.retrieval.feedback.retrieve", return_value=[new_result]) as mock_retrieve:
-        mock_cls.return_value = mock_client
-
         answer, out_results = self_feedback_loop(
             "question", "original answer", results, max_rounds=1, feedback_top_k=5,
         )

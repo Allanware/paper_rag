@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import logging
-import re
-
-import anthropic
 
 import backend.config
+from backend.llm import generate_text
 from backend.models import SearchResult
 from backend.retrieval.generator import generate_answer
 from backend.retrieval.search import retrieve
@@ -74,22 +72,16 @@ def self_feedback_loop(
     if max_rounds <= 0:
         return answer, results
 
-    client = settings.get_anthropic_client()
-
-    for round_num in range(max_rounds):
+    for _ in range(max_rounds):
         try:
-            resp = client.messages.create(
-                model=settings.llm_model,
-                max_tokens=512,
+            feedback_text = generate_text(
+                prompt=FEEDBACK_PROMPT.format(question=question, answer=answer),
+                model=settings.active_llm_model,
+                max_tokens=settings.feedback_max_output_tokens,
                 temperature=settings.llm_temperature,
-                messages=[{
-                    "role": "user",
-                    "content": FEEDBACK_PROMPT.format(question=question, answer=answer),
-                }],
+                system_prompt=None,
+                gemini_thinking_level=settings.gemini_feedback_thinking_level,
             )
-            feedback_text = resp.content[0].text
-        except anthropic.AuthenticationError:
-            raise
         except Exception:
             logger.warning("Feedback LLM call failed, stopping loop.", exc_info=True)
             break
@@ -104,6 +96,10 @@ def self_feedback_loop(
             results = _deduplicate_results(results, new_results)
 
         # Regenerate answer with expanded evidence
-        answer = generate_answer(question, results)
+        try:
+            answer = generate_answer(question, results)
+        except Exception:
+            logger.warning("Answer regeneration failed during feedback, keeping prior answer.", exc_info=True)
+            break
 
     return answer, results
