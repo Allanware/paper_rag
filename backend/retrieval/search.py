@@ -8,10 +8,10 @@ from backend.models import SearchResult
 
 def retrieve(
     query: str,
-    top_k: int = 5,
+    top_k: int = 20,
     project: str | None = None,
     core_only: bool = False,
-    max_per_paper: int = 3,
+    max_per_paper: int = 4,
 ) -> list[SearchResult]:
     """Hybrid retrieval with reranking and per-paper cap."""
     store = get_store()
