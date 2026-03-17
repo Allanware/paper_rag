@@ -204,6 +204,7 @@ class PaperService:
         if parsed.error:
             warnings.append(f"PDF parsing error: {parsed.error}")
             if not parsed.sections:
+                _unlink_pdf(doi)
                 if force_old_paper_id:
                     self.log.force_release(doi)
                 else:
@@ -242,6 +243,7 @@ class PaperService:
             logger.warning("Truncating %d chunks to %d for DOI %s", len(chunks), MAX_CHUNKS, doi)
             chunks = chunks[:MAX_CHUNKS]
         if not chunks:
+            _unlink_pdf(doi)
             if force_old_paper_id:
                 self.log.force_release(doi)
             else:
@@ -277,6 +279,7 @@ class PaperService:
             self.store.add_chunks(texts, metadatas)
         except Exception as e:
             logger.error("Embedding/storage failed for %s: %s", doi, e)
+            _unlink_pdf(doi)
             if force_old_paper_id:
                 self.log.force_release(doi)
             else:
