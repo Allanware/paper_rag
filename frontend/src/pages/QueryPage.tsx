@@ -184,9 +184,16 @@ export default function QueryPage() {
         </div>
       </form>
 
+      {loading && (
+        <div className="loading-indicator">
+          <div className="loading-spinner" />
+          <span className="loading-text">Searching papers and generating answer…</span>
+        </div>
+      )}
+
       {error && <p className="error-message">{error}</p>}
 
-      {result && (
+      {result && !loading && (
         <div className="answer-block">
           <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{convertToFootnotes(result.answer)}</Markdown>
         </div>
