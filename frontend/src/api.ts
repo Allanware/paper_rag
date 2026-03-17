@@ -46,7 +46,7 @@ export interface Project {
   created_date: string;
 }
 
-export const query = (question: string, opts?: { project?: string; core_only?: boolean }, topK = 15) =>
+export const query = (question: string, opts?: { project?: string; core_only?: boolean }, topK = 20) =>
   api.post<QueryResult>("/query", { question, project: opts?.project, core_only: opts?.core_only, top_k: topK }).then((r) => r.data);
 
 export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean }) => {

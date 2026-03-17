@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import Markdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { query, type QueryResult } from "../api";
 import { useProject } from "../contexts/ProjectContext";
 import { useAuth } from "../contexts/AuthContext";
@@ -9,6 +11,41 @@ import ScopeSelector from "../components/ScopeSelector";
 
 const RECENT_QUERIES_KEY = "recentQueries";
 const MAX_RECENT = 5;
+
+function normalizeCitationKey(text: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/^\[\d+\]\s*/, "")
+    .replace(/^\[|\]$/g, "");
+  const match = cleaned.match(/(.+?,\s*\d{4}[a-z]?)/i);
+  return match ? match[1].trim().replace(/\sand\s/g, " & ") : cleaned;
+}
+
+function formatReferenceContent(line: string, fallbackKey: string): string {
+  let cleaned = line
+    .trim()
+    .replace(/^\s*[-*•]\s*/, "")
+    .replace(/^\[\d+\]\s*/, "");
+
+  if (cleaned.startsWith("[")) {
+    const close = cleaned.indexOf("]");
+    if (close !== -1) {
+      const key = normalizeCitationKey(cleaned.slice(1, close));
+      cleaned = cleaned.slice(close + 1).trim().replace(/^[.:-]\s*/, "");
+      if (/^\(.*\)$/.test(cleaned)) {
+        cleaned = cleaned.slice(1, -1).trim();
+      }
+      return cleaned ? `${key}. ${cleaned}` : key;
+    }
+  }
+
+  const key = normalizeCitationKey(cleaned);
+  const remainder = cleaned.slice(key.length).trim().replace(/^[.:-]\s*/, "");
+  if (/^\(.*\)$/.test(remainder)) {
+    return `${key}. ${remainder.slice(1, -1).trim()}`;
+  }
+  return remainder ? `${key}. ${remainder}` : fallbackKey;
+}
 
 /**
  * Convert [Author et al., Year] inline citations to numbered footnotes
@@ -35,7 +72,7 @@ function convertToFootnotes(answer: string): string {
     // Handle compound citations like [Smith et al., 2020; Jones et al., 2019]
     const parts = m[1].split(/;\s*/);
     for (const part of parts) {
-      const key = part.trim();
+      const key = normalizeCitationKey(part);
       if (key && !citationMap.has(key)) {
         citationMap.set(key, citationOrder.length + 1);
         citationOrder.push(key);
@@ -48,13 +85,12 @@ function convertToFootnotes(answer: string): string {
   // Second pass: replace [Author, Year] with superscript [N] links
   let newBody = body.replace(citationRe, (_full, content: string) => {
     const parts = content.split(/;\s*/);
-    const links = parts.map((p) => {
-      const key = p.trim();
-      const num = citationMap.get(key);
-      return num
-        ? `<a href="#ref-${num}" class="footnote-link">${num}</a>`
-        : key;
-    });
+    const nums = Array.from(new Set(
+      parts
+        .map((p) => citationMap.get(normalizeCitationKey(p)))
+        .filter((n): n is number => n != null)
+    )).sort((a, b) => a - b);
+    const links = nums.map((num) => `<a href="#ref-${num}" class="footnote-link">${num}</a>`);
     return `<sup>[${links.join(", ")}]</sup>`;
   });
 
@@ -63,14 +99,18 @@ function convertToFootnotes(answer: string): string {
 
   // Parse original reference lines
   const refLines = refsText.split("\n").filter((l) => l.trim());
+  const refMap = new Map<string, string>();
+  for (const line of refLines) {
+    const key = normalizeCitationKey(line);
+    if (key && !refMap.has(key)) {
+      refMap.set(key, formatReferenceContent(line, key));
+    }
+  }
 
   // Rebuild references with numbered anchors
   const numberedRefs = citationOrder.map((citKey, i) => {
     const num = i + 1;
-    const refLine = refLines.find((l) => l.includes(citKey));
-    let content = refLine
-      ? refLine.replace(/^\s*[-*•]\s*/, "").replace(/^\d+\.\s*/, "")
-      : citKey;
+    let content = refMap.get(citKey) || citKey;
     // Convert markdown **bold** and *italic* to HTML (needed inside <div>)
     content = content.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     content = content.replace(/\*([^*]+)\*/g, "<em>$1</em>");
@@ -139,7 +179,7 @@ export default function QueryPage() {
       saveRecentQuery(question.trim());
       setRecentQueries(loadRecentQueries());
     } catch (err: any) {
-      setError(err.message || "Query failed");
+      setError(err.response?.data?.detail || err.message || "Query failed");
     } finally {
       setLoading(false);
     }
@@ -195,7 +235,7 @@ export default function QueryPage() {
 
       {result && !loading && (
         <div className="answer-block">
-          <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{convertToFootnotes(result.answer)}</Markdown>
+          <Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeRaw, rehypeKatex]}>{convertToFootnotes(result.answer)}</Markdown>
         </div>
       )}
     </div>

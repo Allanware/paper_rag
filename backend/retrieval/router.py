@@ -24,13 +24,15 @@ class QueryRequest(BaseModel):
     question: str
     project: str | None = None
     core_only: bool = False
-    top_k: int = Field(default=10, ge=1, le=200)
+    top_k: int = Field(default=20, ge=1, le=200)
 
 
 _REFS_HEADING_RE = re.compile(
     r"\n\s*(?:#{1,3}\s*)?(?:\*\*)?(?:References|Bibliography)(?:\*\*)?:?\s*\n",
     re.IGNORECASE,
 )
+_INLINE_CITATION_RE = re.compile(r"\[([^\]]*?\d{4}[a-z]?[^]]*)\](?!\()")
+_CITATION_KEY_PREFIX_RE = re.compile(r"(.+?,\s*\d{4}[a-z]?)")
 
 
 def _normalize_key(key: str) -> str:
@@ -40,9 +42,160 @@ def _normalize_key(key: str) -> str:
     return key
 
 
+def _build_known_key_map(results: list[SearchResult]) -> dict[str, str]:
+    known: dict[str, str] = {}
+    for r in results:
+        raw_key = r.metadata.get("paper_authors", "").strip()
+        if raw_key:
+            known[_normalize_key(raw_key)] = raw_key
+    return known
+
+
+def _canonicalize_citation_fragment(fragment: str, known_keys: dict[str, str]) -> str | None:
+    text = re.sub(r"^\[\d+\]\s*", "", fragment.strip())
+    text = text.strip("[]")
+    normalized_text = _normalize_key(text)
+
+    if normalized_text in known_keys:
+        return known_keys[normalized_text]
+
+    prefix_match = _CITATION_KEY_PREFIX_RE.match(text)
+    if prefix_match:
+        prefix = _normalize_key(prefix_match.group(1))
+        if prefix in known_keys:
+            return known_keys[prefix]
+
+    for norm_key, raw_key in known_keys.items():
+        if norm_key and norm_key in normalized_text:
+            return raw_key
+
+    return None
+
+
+def _normalize_inline_citations(text: str, known_keys: dict[str, str]) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        parts = [p.strip() for p in match.group(1).split(";") if p.strip()]
+        canonical_parts: list[str] = []
+        seen: set[str] = set()
+        for part in parts:
+            canonical = _canonicalize_citation_fragment(part, known_keys)
+            if canonical and canonical not in seen:
+                seen.add(canonical)
+                canonical_parts.append(canonical)
+        if not canonical_parts:
+            return match.group(0)
+        return "[" + "; ".join(canonical_parts) + "]"
+
+    return _INLINE_CITATION_RE.sub(_replace, text)
+
+
+def _extract_citation_order(text: str, known_keys: dict[str, str]) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for match in _INLINE_CITATION_RE.finditer(text):
+        for part in match.group(1).split(";"):
+            canonical = _canonicalize_citation_fragment(part, known_keys)
+            if canonical and canonical not in seen:
+                seen.add(canonical)
+                ordered.append(canonical)
+    return ordered
+
+
+def _split_reference_content(line: str, known_keys: dict[str, str]) -> tuple[str | None, str]:
+    cleaned = re.sub(r"^\s*[-*•]\s*", "", line).strip()
+    cleaned = re.sub(r"^\[\d+\]\s*", "", cleaned).strip()
+
+    if cleaned.startswith("["):
+        closing = cleaned.find("]")
+        if closing != -1:
+            bracket_inner = cleaned[1:closing]
+            canonical = _canonicalize_citation_fragment(bracket_inner, known_keys)
+            remainder = cleaned[closing + 1 :].lstrip(" .:-")
+            if canonical:
+                return canonical, remainder
+
+    canonical = _canonicalize_citation_fragment(cleaned, known_keys)
+    if canonical:
+        remainder = cleaned[len(canonical) :].lstrip(" .:-")
+        return canonical, remainder
+
+    return None, cleaned
+
+
+def _format_reference_line(raw_key: str, remainder: str, fallback_title: str) -> str:
+    remainder = remainder.strip()
+    if remainder.startswith("(") and remainder.endswith(")"):
+        remainder = remainder[1:-1].strip()
+    if not remainder:
+        remainder = fallback_title.strip()
+    if not remainder:
+        return raw_key
+    return f"{raw_key}. {remainder}"
+
+
+def _normalize_references(answer: str, results: list[SearchResult], known_keys: dict[str, str]) -> str:
+    match = _REFS_HEADING_RE.search(answer)
+    if not match:
+        return answer
+
+    body = answer[: match.start()]
+    refs_text = answer[match.end() :]
+    citation_order = _extract_citation_order(body, known_keys)
+    if not citation_order:
+        return body + answer[match.start() :]
+
+    title_map = {
+        r.metadata.get("paper_authors", "").strip(): r.metadata.get("paper_title", "").strip()
+        for r in results
+        if r.metadata.get("paper_authors", "").strip()
+    }
+
+    ref_lookup: dict[str, str] = {}
+    for line in refs_text.splitlines():
+        if not line.strip():
+            continue
+        canonical, remainder = _split_reference_content(line, known_keys)
+        if canonical and canonical not in ref_lookup:
+            ref_lookup[canonical] = _format_reference_line(
+                canonical,
+                remainder,
+                title_map.get(canonical, ""),
+            )
+
+    normalized_lines = [
+        ref_lookup.get(key, _format_reference_line(key, "", title_map.get(key, "")))
+        for key in citation_order
+    ]
+
+    return body + answer[match.start() : match.end()] + "\n".join(normalized_lines)
+
+
+def _normalize_answer(answer: str, results: list[SearchResult]) -> str:
+    known_keys = _build_known_key_map(results)
+    if not known_keys:
+        return answer
+
+    match = _REFS_HEADING_RE.search(answer)
+    if match:
+        body = answer[: match.start()]
+        refs = answer[match.start() :]
+        body = _normalize_inline_citations(body, known_keys)
+        answer = body + refs
+    else:
+        answer = _normalize_inline_citations(answer, known_keys)
+
+    return _normalize_references(answer, results, known_keys)
+
+
 def _extract_cited_keys(answer: str) -> set[str]:
     """Extract all [Author et al., Year] citation keys from the answer."""
-    return set(re.findall(r"\[([^\]]+?,\s*\d{4})\]", answer))
+    keys: set[str] = set()
+    for match in _INLINE_CITATION_RE.finditer(answer):
+        for part in match.group(1).split(";"):
+            prefix_match = _CITATION_KEY_PREFIX_RE.match(part.strip())
+            if prefix_match:
+                keys.add(prefix_match.group(1))
+    return keys
 
 
 def _build_score_map(results: list[SearchResult]) -> dict[str, float]:
@@ -99,7 +252,14 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
         return {"answer": "No relevant papers found.", "references": []}
 
     # Stage 3: Answer generation from raw chunks
-    answer = generate_answer(req.question, results)
+    try:
+        answer = generate_answer(req.question, results)
+    except Exception as e:
+        logger.exception("Answer generation failed: %s", e)
+        raise HTTPException(
+            status_code=503,
+            detail="All configured LLM providers failed. Check ANTHROPIC_* and GEMINI_* settings.",
+        ) from e
 
     # Stage 4: Self-feedback re-retrieval loop
     answer, results = self_feedback_loop(
@@ -112,6 +272,8 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
     except Exception as e:
         logger.warning("Citation verification failed, returning unverified answer: %s", e)
         verified_answer = answer
+
+    verified_answer = _normalize_answer(verified_answer, results)
 
     # Inject reranker relevance scores into the References section
     score_map = _build_score_map(results)
