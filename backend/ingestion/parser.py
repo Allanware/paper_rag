@@ -80,8 +80,11 @@ def _extract_document_content(result) -> ParsedDocument:
     if hasattr(doc, "name") and doc.name:
         title = doc.name if isinstance(doc.name, str) else str(doc.name)
 
+    _REFERENCES_RE = re.compile(r"^(references|bibliography|works cited|cited literature)$", re.IGNORECASE)
+
     sections: list[dict] = []
     current_headings: list[str] = []
+    in_references = False
 
     for item, level in doc.iterate_items():
         if isinstance(item, SectionHeaderItem):
@@ -89,6 +92,13 @@ def _extract_document_content(result) -> ParsedDocument:
             while len(current_headings) >= level:
                 current_headings.pop()
             current_headings.append(item.text)
+            # Stop collecting content once we hit a references section
+            if level == 1 and _REFERENCES_RE.match(item.text.strip()):
+                in_references = True
+            elif level == 1:
+                in_references = False
+        elif in_references:
+            continue
         elif isinstance(item, TextItem):
             # Check if it's a heading by examining the item label (fallback)
             label = getattr(item, "label", "")
@@ -96,6 +106,10 @@ def _extract_document_content(result) -> ParsedDocument:
                 while len(current_headings) >= level:
                     current_headings.pop()
                 current_headings.append(item.text)
+                if level == 1 and _REFERENCES_RE.match(item.text.strip()):
+                    in_references = True
+                elif level == 1:
+                    in_references = False
             else:
                 text = item.text.strip()
                 if text:
@@ -188,25 +202,20 @@ def _parse_worker(pdf_path_str: str, pipeline_options: PdfPipelineOptions, queue
         gc.collect()
 
 
-def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
-    """Parse a PDF using Docling, extracting structured sections, tables, and figures.
+def _run_parse_subprocess(
+    pdf_path: Path, pipeline_options: PdfPipelineOptions, timeout: int,
+) -> ParsedDocument | None:
+    """Run the parse worker in a subprocess with a timeout.
 
-    Runs the conversion in a child process so it can be killed on timeout,
-    preventing timed-out parses from accumulating CPU/memory pressure.
+    Returns a ParsedDocument on success or failure, or None if the process
+    timed out (caller should retry with different options).
+
+    NOTE: We read from the queue *before* joining the process.  The pickled
+    ParsedDocument can exceed the OS pipe buffer (64 KB on Linux).  If the
+    parent calls proc.join() first, the child blocks on queue.put() waiting
+    for the pipe to drain — classic multiprocessing deadlock.
     """
-    if timeout is None:
-        import backend.config
-        timeout = backend.config.settings.parse_timeout
-
-    pipeline_options = PdfPipelineOptions()
-    pipeline_options.do_table_structure = True
-    pipeline_options.table_structure_options = TableStructureOptions(
-        do_cell_matching=True,
-        mode=TableFormerMode.ACCURATE,
-    )
-    pipeline_options.accelerator_options = AcceleratorOptions(
-        device=AcceleratorDevice.CPU,
-    )
+    import queue as _queue_mod
 
     queue: multiprocessing.Queue = multiprocessing.Queue()
     proc = multiprocessing.Process(
@@ -215,23 +224,23 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         daemon=True,
     )
     proc.start()
-    proc.join(timeout=timeout)
 
+    # Read result from queue BEFORE joining — avoids pipe-buffer deadlock.
+    try:
+        status, payload = queue.get(timeout=timeout)
+    except _queue_mod.Empty:
+        # Timeout — no result produced
+        if proc.is_alive():
+            logger.error("PDF parsing timed out after %ds: %s", timeout, pdf_path.name)
+            proc.kill()
+        proc.join(timeout=5)
+        return None  # signal caller to retry
+
+    # Result received — wait briefly for process cleanup
+    proc.join(timeout=10)
     if proc.is_alive():
-        logger.error("PDF parsing timed out after %ds: %s — killing worker", timeout, pdf_path.name)
         proc.kill()
         proc.join(timeout=5)
-        return ParsedDocument(title="Untitled", error=f"Parsing timed out after {timeout}s")
-
-    if proc.exitcode != 0 and queue.empty():
-        logger.error("PDF parsing worker crashed (exit code %s): %s", proc.exitcode, pdf_path.name)
-        return ParsedDocument(title="Untitled", error=f"Parser process crashed (exit code {proc.exitcode})")
-
-    try:
-        status, payload = queue.get_nowait()
-    except Exception:
-        logger.error("PDF parsing worker produced no result: %s", pdf_path.name)
-        return ParsedDocument(title="Untitled", error="Parser process produced no output")
 
     if status == "memory_error":
         logger.error("PDF parsing ran out of memory: %s", pdf_path.name)
@@ -241,3 +250,39 @@ def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
         return ParsedDocument(title="Untitled", error=payload)
 
     return payload
+
+
+def parse_pdf(pdf_path: Path, timeout: int | None = None) -> ParsedDocument:
+    """Parse a PDF using Docling, extracting structured sections, tables, and figures.
+
+    Runs the conversion in a child process so it can be killed on timeout.
+    If table structure detection times out, retries without it.
+    """
+    if timeout is None:
+        import backend.config
+        timeout = backend.config.settings.parse_timeout
+
+    pipeline_options = PdfPipelineOptions()
+    pipeline_options.do_table_structure = True
+    pipeline_options.table_structure_options = TableStructureOptions(
+        do_cell_matching=True,
+        mode=TableFormerMode.FAST,
+    )
+    pipeline_options.do_ocr = False  # publisher PDFs have selectable text
+    pipeline_options.accelerator_options = AcceleratorOptions(
+        device=AcceleratorDevice.CPU,
+    )
+
+    table_timeout = min(timeout, 60)
+    result = _run_parse_subprocess(pdf_path, pipeline_options, table_timeout)
+    if result is not None:
+        return result
+
+    # Table structure timed out — retry without it
+    logger.warning("Retrying %s without table structure detection", pdf_path.name)
+    pipeline_options.do_table_structure = False
+    result = _run_parse_subprocess(pdf_path, pipeline_options, table_timeout)
+    if result is not None:
+        return result
+
+    return ParsedDocument(title="Untitled", error=f"Parsing timed out after {table_timeout}s (both attempts)")
