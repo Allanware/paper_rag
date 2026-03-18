@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from backend.models import SearchResult
@@ -70,3 +71,43 @@ class TestQueryRegressions:
         assert len(response["references"]) == 1, response
         assert response["references"][0]["paper_id"] == "p1"
         assert response["references"][0]["citation_key"] == "Smith & Jones, 2022"
+
+    @pytest.mark.anyio
+    async def test_query_normalizes_malformed_citation_and_reference_format(self):
+        """Malformed bracketed citations/titles should be normalized before structured references are built."""
+        result = _result(authors="Pham et al., 2025", title="Label-free metabolic imaging...")
+        answer = (
+            "Claim [Pham et al., 2025 (Label-free metabolic imaging...)].\n\n"
+            "## References\n\n"
+            "[1] Pham et al., 2025 (Label-free metabolic imaging...)"
+        )
+
+        with patch("backend.retrieval.router.retrieve", return_value=[result]), \
+             patch("backend.retrieval.router.generate_answer", return_value=answer), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=(answer, [result])), \
+             patch("backend.retrieval.router.verify_citations", return_value=answer):
+            response = await query(
+                QueryRequest(question="test?"),
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert "[Pham et al., 2025]" in response["answer"]
+        assert "[1] Pham et al., 2025" not in response["answer"]
+        assert len(response["references"]) == 1
+        assert response["references"][0]["citation_key"] == "Pham et al., 2025"
+
+    @pytest.mark.anyio
+    async def test_query_generation_failure_returns_503(self):
+        """Generation outages should surface as a useful service error, not a raw 500."""
+        result = _result(authors="Smith et al., 2022")
+
+        with patch("backend.retrieval.router.retrieve", return_value=[result]), \
+             patch("backend.retrieval.router.generate_answer", side_effect=RuntimeError("provider down")):
+            with pytest.raises(HTTPException) as exc_info:
+                await query(
+                    QueryRequest(question="test?"),
+                    user={"sub": 1, "username": "admin", "is_admin": True},
+                )
+
+        assert exc_info.value.status_code == 503
+        assert "configured LLM providers failed" in exc_info.value.detail

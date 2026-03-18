@@ -9,8 +9,8 @@ from fastapi import HTTPException
 import backend.config
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.parser import ParsedDocument
-from backend.ingestion.router import DoiRequest, add_by_doi, parse_bib, upload_pdf
-from backend.models import IngestionRecord
+from backend.ingestion.router import DoiRequest, add_by_doi, parse_bib, upload_pdf, _run_job
+from backend.models import CoreScope, IngestionRecord, ProjectScope
 from backend.management.router import _build_paper_list, delete_paper
 from backend.metadata_db import MetadataDB
 from backend.paper_service import PaperService
@@ -103,13 +103,10 @@ class TestIngestionErrorRegressions:
         pm.add_paper.side_effect = RuntimeError("project metadata write failed")
 
         service = PaperService(store=store, log=log, catalog=MagicMock(), pm=pm, auth_db=MagicMock())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service):
-            result = await add_by_doi(
-                DoiRequest(doi=doi, project="proj-x"),
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+        result = await service.ingest_and_route(None, ProjectScope("proj-x"), doi=doi)
+        result_dict = result._serialize()
 
-        assert result.get("error"), result
+        assert result_dict.get("error"), result_dict
         store.delete_paper.assert_not_called()
         # Verify store mutation was rolled back: project tag added then removed
         store.add_project_to_paper.assert_called_once_with("existing-paper", "proj-x")
@@ -141,8 +138,7 @@ class TestIngestionErrorRegressions:
         catalog = MagicMock()
         catalog.append.side_effect = RuntimeError("catalog write failed")
         service = PaperService(store=store, log=log, catalog=catalog, pm=MagicMock(), auth_db=MagicMock())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+        with patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Paper")), \
              patch(
                  "backend.paper_service.resolve_doi",
@@ -155,13 +151,11 @@ class TestIngestionErrorRegressions:
                      "journal": "J",
                  },
              ):
-            result = await add_by_doi(
-                DoiRequest(doi=doi, core=True),
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+            result = await service.ingest_and_route(None, CoreScope(), doi=doi)
+        result_dict = result._serialize()
 
         assert created_ids, "expected add_chunks to create a new paper id"
-        assert any("metadata routing failed" in w.lower() for w in result.get("warnings", [])), result
+        assert any("metadata routing failed" in w.lower() for w in result_dict.get("warnings", [])), result_dict
         store.delete_paper.assert_called_once_with(created_ids[0])
         record = log.get_by_doi(doi)
         assert record is None or record["status"] != "success", record
@@ -213,8 +207,7 @@ class TestIngestionErrorRegressions:
         pm = MagicMock()
 
         service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+        with patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Replacement Paper")), \
              patch(
                  "backend.paper_service.resolve_doi",
@@ -227,13 +220,11 @@ class TestIngestionErrorRegressions:
                      "journal": "J2",
                  },
              ):
-            result = await add_by_doi(
-                DoiRequest(doi=doi, core=True, force=True),
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+            result = await service.ingest_and_route(None, CoreScope(), doi=doi, force=True)
+        result_dict = result._serialize()
 
         assert created_ids, "expected a replacement paper id to be created"
-        assert result.get("error"), result
+        assert result_dict.get("error"), result_dict
         assert "old-paper" not in deleted_ids
         record = log.get_by_doi(doi)
         assert record is not None
@@ -283,14 +274,11 @@ class TestIngestionErrorRegressions:
         store.move_paper_to_core.return_value = 4
 
         service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch.object(catalog, "append", side_effect=RuntimeError("catalog write failed")):
-            result = await add_by_doi(
-                DoiRequest(doi=doi, core=True),
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+        with patch.object(catalog, "append", side_effect=RuntimeError("catalog write failed")):
+            result = await service.ingest_and_route(None, CoreScope(), doi=doi)
+        result_dict = result._serialize()
 
-        assert any("metadata routing failed" in w.lower() for w in result.get("warnings", [])), result
+        assert any("metadata routing failed" in w.lower() for w in result_dict.get("warnings", [])), result_dict
         record = log.get_by_doi(doi)
         assert record is not None
         assert record["status"] == "success"
@@ -1172,20 +1160,13 @@ class TestIngestionErrorRegressions:
         """A metadata-routing rollback for uploads must clean up the uploaded PDF artifact."""
         from backend.models import IngestionError as IngError
 
-        class TinyUpload:
-            def __init__(self):
-                self.filename = "paper.pdf"
-                self._sent = False
-
-            async def read(self, _size: int = -1) -> bytes:
-                if self._sent:
-                    return b""
-                self._sent = True
-                return b"%PDF-fake"
-
-        upload = TinyUpload()
         raw_dir = tmp_path / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
         doi = "10.1234/upload-route-fail"
+
+        # Create a temp PDF file simulating what upload_pdf would write
+        temp_dest = raw_dir / "_upload_test.pdf"
+        temp_dest.write_bytes(b"%PDF-fake")
 
         store = MagicMock()
         log = MagicMock()
@@ -1202,20 +1183,21 @@ class TestIngestionErrorRegressions:
             )
 
         service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
-        with patch.object(backend.config.settings, "data_dir", tmp_path), \
-             patch("backend.ingestion.router.get_paper_service", return_value=service), \
+        db = MetadataDB(tmp_path / "metadata.db")
+        job_id = "test-job-1"
+        db.job_create(job_id)
+
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
+             patch("backend.ingestion.router.get_metadata_db", return_value=db), \
              patch.object(
                  PaperService, "ingest_and_route",
                  side_effect=fake_ingest_and_route,
              ):
-            result = await upload_pdf(
-                file=upload,
-                project=None,
-                core=True,
-                force=False,
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+            await _run_job(job_id, temp_dest, CoreScope(), temp_dest=temp_dest)
 
+        job = db.job_get(job_id)
+        assert job["status"] == "completed"
+        result = job["result"]
         assert result.get("error"), result
         assert not list(raw_dir.glob("*.pdf"))
 
@@ -1224,26 +1206,17 @@ class TestIngestionErrorRegressions:
         """A final rename failure must not destroy the previous cached DOI PDF."""
         from backend.models import IngestResult as IngResult
 
-        class TinyUpload:
-            def __init__(self):
-                self.filename = "paper.pdf"
-                self._sent = False
-
-            async def read(self, _size: int = -1) -> bytes:
-                if self._sent:
-                    return b""
-                self._sent = True
-                return b"%PDF-fake"
-
-        upload = TinyUpload()
         raw_dir = tmp_path / "raw"
         raw_dir.mkdir(parents=True, exist_ok=True)
         doi = "10.1234/rename-fail"
         cached = raw_dir / "10.1234_rename-fail.pdf"
         cached.write_bytes(b"old-pdf")
 
+        # Create a temp PDF file simulating what upload_pdf would write
+        temp_dest = raw_dir / "_upload_test.pdf"
+        temp_dest.write_bytes(b"%PDF-fake")
+
         service = MagicMock()
-        service.resolve_and_authorize.return_value = MagicMock()
         service.ingest_and_route = AsyncMock(return_value=IngResult(
             paper_id="p1",
             title="Paper",
@@ -1254,17 +1227,18 @@ class TestIngestionErrorRegressions:
             chunks=1,
         ))
 
-        with patch.object(backend.config.settings, "data_dir", tmp_path), \
-             patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch("pathlib.Path.rename", side_effect=OSError("rename boom")):
-            result = await upload_pdf(
-                file=upload,
-                project="proj",
-                core=False,
-                force=False,
-                user={"sub": 1, "username": "admin", "is_admin": True},
-            )
+        db = MetadataDB(tmp_path / "metadata.db")
+        job_id = "test-job-2"
+        db.job_create(job_id)
 
+        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
+             patch("backend.ingestion.router.get_metadata_db", return_value=db), \
+             patch("pathlib.Path.replace", side_effect=OSError("rename boom")):
+            await _run_job(job_id, temp_dest, ProjectScope("proj"), temp_dest=temp_dest)
+
+        job = db.job_get(job_id)
+        assert job["status"] == "completed"
+        result = job["result"]
         assert result["paper_id"] == "p1"
         assert cached.exists()
 

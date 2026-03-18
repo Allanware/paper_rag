@@ -12,7 +12,7 @@ from backend.ingestion.dependencies import get_catalog, get_ingestion_log, get_p
 from backend.ingestion.parser import ParsedDocument
 from backend.ingestion.router import DoiRequest, add_by_doi, upload_pdf
 from backend.management.router import _build_paper_list
-from backend.models import CORE_MARKER, IngestResult, DuplicateResult, IngestionRecord
+from backend.models import CORE_MARKER, CoreScope, IngestResult, DuplicateResult, IngestionRecord, ProjectScope, SharedResult
 from backend.paper_service import PaperService
 
 
@@ -221,9 +221,7 @@ class TestForceReingestSecurity:
             store=mock_store, log=get_ingestion_log(), catalog=get_catalog(),
             pm=get_project_manager(), auth_db=get_auth_db(),
         )
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
-             patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "New Project Copy")), \
+        with patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "New Project Copy")), \
              patch(
                  "backend.paper_service.resolve_doi",
                  new_callable=AsyncMock,
@@ -235,12 +233,11 @@ class TestForceReingestSecurity:
                      "journal": "J2",
                  },
              ):
-            result = await add_by_doi(
-                DoiRequest(doi=doi, project="force-proj", force=True),
-                user={"sub": 1, "username": "admin", "is_admin": True},
+            result = await service.ingest_and_route(
+                pdf, ProjectScope("force-proj"), doi=doi, force=True,
             )
 
-        assert result["doi"] == doi
+        assert result.doi == doi
 
         core_papers = _build_paper_list(scope="core")
         assert all(p["paper_doi"] != doi for p in core_papers), core_papers
@@ -329,19 +326,17 @@ class TestForceReingestSecurity:
         mock_log.get_by_doi.return_value = {"status": "success"}
 
         service = PaperService(store=store, log=mock_log, catalog=MagicMock(), pm=FakePM(), auth_db=FakeDB())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch(
+        with patch(
                  "backend.paper_service.fetch_pdf_for_doi",
                  new_callable=AsyncMock,
                  side_effect=AssertionError("fetch should not run"),
              ):
-            result = await add_by_doi(
-                DoiRequest(doi="10.1234/existing", project="proj-x"),
-                user={"sub": 1, "username": "admin", "is_admin": True},
+            result = await service.ingest_and_route(
+                None, ProjectScope("proj-x"), doi="10.1234/existing",
             )
 
-        assert result.get("shared") is True
-        assert result["paper_id"] == "paper-y"
+        assert isinstance(result, SharedResult)
+        assert result.paper_id == "paper-y"
         store.add_project_to_paper.assert_called_once_with("paper-y", "proj-x")
 
     @pytest.mark.anyio
@@ -393,8 +388,7 @@ class TestForceReingestSecurity:
         store.add_chunks.return_value = ["chunk-1"]
 
         service = PaperService(store=store, log=log, catalog=catalog, pm=pm, auth_db=MagicMock())
-        with patch("backend.ingestion.router.get_paper_service", return_value=service), \
-             patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
+        with patch("backend.paper_service.fetch_pdf_for_doi", new_callable=AsyncMock, return_value=pdf), \
              patch("backend.paper_service.parse_pdf", return_value=_parsed(doi, "Admin Default")), \
              patch(
                  "backend.paper_service.resolve_doi",
@@ -407,12 +401,11 @@ class TestForceReingestSecurity:
                      "journal": "J",
                  },
              ):
-            result = await add_by_doi(
-                DoiRequest(doi=doi),
-                user={"sub": 1, "username": "admin", "is_admin": True},
+            result = await service.ingest_and_route(
+                None, CoreScope(), doi=doi,
             )
 
-        assert result["doi"] == doi
+        assert result.doi == doi
         assert any(p["doi"] == doi for p in catalog.list_all()), catalog.list_all()
 
     @pytest.mark.anyio
