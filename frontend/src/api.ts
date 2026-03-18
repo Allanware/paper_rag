@@ -46,21 +46,61 @@ export interface Project {
   created_date: string;
 }
 
+export type StageStatus = "pending" | "in_progress" | "done" | "failed";
+
+export interface JobStatus {
+  job_id: string;
+  status: "pending" | "running" | "completed" | "failed";
+  stages: {
+    fetch: StageStatus;
+    parse: StageStatus;
+    embed: StageStatus;
+    route: StageStatus;
+  };
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
 export const query = (question: string, opts?: { project?: string; core_only?: boolean }, topK = 20) =>
   api.post<QueryResult>("/query", { question, project: opts?.project, core_only: opts?.core_only, top_k: topK }).then((r) => r.data);
 
-export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean }) => {
+export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean }): Promise<{ job_id: string }> => {
   const form = new FormData();
   form.append("file", file);
   const params = new URLSearchParams();
   if (opts?.core) params.set("core", "true");
   else if (opts?.project) params.set("project", opts.project);
   const qs = params.toString();
-  return api.post(`/papers${qs ? `?${qs}` : ""}`, form).then((r) => r.data);
+  return api.post<{ job_id: string }>(`/papers${qs ? `?${qs}` : ""}`, form).then((r) => r.data);
 };
 
-export const addByDoi = (doi: string, opts?: { project?: string; core?: boolean }) =>
-  api.post("/papers/doi", { doi, project: opts?.core ? undefined : opts?.project, core: opts?.core }).then((r) => r.data);
+export const addByDoi = (doi: string, opts?: { project?: string; core?: boolean }): Promise<{ job_id: string }> =>
+  api.post<{ job_id: string }>("/papers/doi", { doi, project: opts?.core ? undefined : opts?.project, core: opts?.core }).then((r) => r.data);
+
+export const getJobStatus = (jobId: string): Promise<JobStatus> =>
+  api.get<JobStatus>(`/papers/jobs/${jobId}`).then((r) => r.data);
+
+export const pollJob = (
+  jobId: string,
+  onUpdate: (job: JobStatus) => void,
+  interval = 2000,
+): (() => void) => {
+  let stopped = false;
+  const poll = async () => {
+    while (!stopped) {
+      try {
+        const job = await getJobStatus(jobId);
+        onUpdate(job);
+        if (job.status === "completed" || job.status === "failed") break;
+      } catch {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, interval));
+    }
+  };
+  poll();
+  return () => { stopped = true; };
+};
 
 export const parseBib = (file: File) => {
   const form = new FormData();

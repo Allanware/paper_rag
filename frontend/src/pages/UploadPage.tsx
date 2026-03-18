@@ -1,10 +1,45 @@
-import { useState, useCallback, useEffect } from "react";
-import { uploadPdf, addByDoi, parseBib } from "../api";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { uploadPdf, addByDoi, parseBib, pollJob, type JobStatus, type StageStatus } from "../api";
 import { useProject } from "../contexts/ProjectContext";
 import { useAuth } from "../contexts/AuthContext";
 import ScopeSelector from "../components/ScopeSelector";
 
 type StatusType = "loading" | "success" | "warning" | "error" | "";
+
+const STAGE_NAMES = ["fetch", "parse", "embed", "route"] as const;
+type StageName = (typeof STAGE_NAMES)[number];
+
+const STAGE_LABELS: Record<StageName, string> = {
+  fetch: "Fetch",
+  parse: "Parse",
+  embed: "Embed",
+  route: "Route",
+};
+
+function StageIndicator({ stages, chunks }: { stages: Record<StageName, StageStatus>; chunks?: number }) {
+  return (
+    <span className="stage-indicators">
+      {STAGE_NAMES.map((name) => {
+        const s = stages[name];
+        let icon = "\u00B7"; // middle dot — pending
+        let cls = "stage-chip stage-pending";
+        if (s === "in_progress") { icon = "\u25CB"; cls = "stage-chip stage-active"; }   // ○
+        else if (s === "done") { icon = "\u2713"; cls = "stage-chip stage-done"; }        // ✓
+        else if (s === "failed") { icon = "\u2717"; cls = "stage-chip stage-failed"; }    // ✗
+        const suffix = name === "embed" && s === "done" && chunks ? ` (${chunks})` : "";
+        return (
+          <span key={name} className={cls}>
+            {icon} {STAGE_LABELS[name]}{suffix}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+const DEFAULT_STAGES: Record<StageName, StageStatus> = {
+  fetch: "pending", parse: "pending", embed: "pending", route: "pending",
+};
 
 export default function UploadPage() {
   const { scope, setScope, projects } = useProject();
@@ -26,16 +61,30 @@ export default function UploadPage() {
   const [dragging, setDragging] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [bibResults, setBibResults] = useState<any>(null);
+  const [stages, setStages] = useState<Record<StageName, StageStatus>>(DEFAULT_STAGES);
+  const [showStages, setShowStages] = useState(false);
+  const [jobChunks, setJobChunks] = useState<number | undefined>(undefined);
+  const stopPollRef = useRef<(() => void) | null>(null);
 
   const isCore = scope === "core";
   const uploadOpts = isCore
     ? { core: true }
     : { project: scope };
 
+  const cleanup = () => {
+    if (stopPollRef.current) {
+      stopPollRef.current();
+      stopPollRef.current = null;
+    }
+  };
+
   const withTimer = async (fn: () => Promise<void>) => {
     setLoading(true);
     setWarnings([]);
     setElapsed(0);
+    setStages({ ...DEFAULT_STAGES });
+    setShowStages(true);
+    setJobChunks(undefined);
     const start = Date.now();
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
     try {
@@ -53,6 +102,9 @@ export default function UploadPage() {
     } else if (res.shared || res.moved_to_core) {
       setStatus(res.message || `"${res.title}" has been updated.`);
       setStatusType("success");
+    } else if (res.error) {
+      setStatus(`Error: ${res.error}`);
+      setStatusType("error");
     } else {
       setStatus(`${label} "${res.title}" — ${res.chunks} chunks indexed.`);
       setStatusType("success");
@@ -60,21 +112,37 @@ export default function UploadPage() {
     if (res.warnings?.length) setWarnings(res.warnings);
   };
 
+  const waitForJob = (jobId: string): Promise<JobStatus> => {
+    return new Promise((resolve) => {
+      const stop = pollJob(jobId, (job) => {
+        setStages({ ...job.stages });
+        if (job.status === "completed" || job.status === "failed") {
+          if (job.result) setJobChunks((job.result.chunks as number) || undefined);
+          resolve(job);
+        }
+      });
+      stopPollRef.current = stop;
+    });
+  };
+
   const handleUpload = async (file: File) => {
     await withTimer(async () => {
-      setStatus(`Parsing and indexing ${file.name}...`);
+      setStatus(`Uploading and indexing ${file.name}...`);
       setStatusType("loading");
       try {
-        const res = await uploadPdf(file, uploadOpts);
-        if (res.error) {
-          setStatus(`Error: ${res.error}`);
-          setStatusType("error");
+        const { job_id } = await uploadPdf(file, uploadOpts);
+        const job = await waitForJob(job_id);
+        if (job.status === "completed" && job.result) {
+          showResult(job.result, "Uploaded");
         } else {
-          showResult(res, "Uploaded");
+          setStatus(`Error: ${job.error || "Ingestion failed"}`);
+          setStatusType("error");
         }
       } catch (err: any) {
         setStatus(`Error: ${err.message}`);
         setStatusType("error");
+      } finally {
+        cleanup();
       }
     });
   };
@@ -86,17 +154,20 @@ export default function UploadPage() {
       setStatus("Fetching PDF and indexing...");
       setStatusType("loading");
       try {
-        const res = await addByDoi(doi, uploadOpts);
-        if (res.error) {
-          setStatus(`Error: ${res.error}`);
-          setStatusType("error");
+        const { job_id } = await addByDoi(doi, uploadOpts);
+        const job = await waitForJob(job_id);
+        if (job.status === "completed" && job.result) {
+          showResult(job.result, "Added");
+          if (!job.result.error) setDoi("");
         } else {
-          showResult(res, "Added");
-          setDoi("");
+          setStatus(`Error: ${job.error || "Ingestion failed"}`);
+          setStatusType("error");
         }
       } catch (err: any) {
         setStatus(`Error: ${err.message}`);
         setStatusType("error");
+      } finally {
+        cleanup();
       }
     });
   };
@@ -106,6 +177,7 @@ export default function UploadPage() {
     setWarnings([]);
     setElapsed(0);
     setBibResults(null);
+    setShowStages(false);
     const start = Date.now();
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
 
@@ -120,12 +192,24 @@ export default function UploadPage() {
         return;
       }
 
-      const withDoi = entries.filter((e) => e.doi);
-      const skipped = entries.filter((e) => !e.doi);
+      // Deduplicate by DOI — prevent submitting the same paper twice
+      const seenDois = new Set<string>();
+      const withDoi: typeof entries = [];
+      const skipped: typeof entries = [];
+      for (const e of entries) {
+        if (!e.doi) {
+          skipped.push(e);
+        } else if (seenDois.has(e.doi.toLowerCase())) {
+          skipped.push({ ...e, doi: null }); // treat duplicate DOI as skipped
+        } else {
+          seenDois.add(e.doi.toLowerCase());
+          withDoi.push(e);
+        }
+      }
       const results: any[] = skipped.map((e) => ({
         title: e.title,
         skipped: true,
-        reason: "no DOI",
+        reason: e.doi === null ? "no DOI" : "duplicate DOI in file",
       }));
 
       if (withDoi.length === 0) {
@@ -140,8 +224,61 @@ export default function UploadPage() {
         setStatus(`Processing ${i + 1} of ${withDoi.length}: "${entry.title}"...`);
 
         try {
-          const res = await addByDoi(entry.doi!, uploadOpts);
-          results.push(res);
+          const { job_id } = await addByDoi(entry.doi!, uploadOpts);
+          // For bib entries, track per-entry stages inline
+          const bibStages = { ...DEFAULT_STAGES };
+          const job = await new Promise<JobStatus>((resolve) => {
+            const stop = pollJob(job_id, (job) => {
+              Object.assign(bibStages, job.stages);
+              // Update the bib results table in-place with stage progress
+              const currentResults = [...results];
+              const entryIdx = currentResults.findIndex(
+                (r) => r._job_id === job_id
+              );
+              if (entryIdx >= 0) {
+                currentResults[entryIdx] = {
+                  ...currentResults[entryIdx],
+                  _stages: { ...job.stages },
+                  _status: job.status,
+                };
+                setBibResults({ total: entries.length, results: currentResults });
+              }
+              if (job.status === "completed" || job.status === "failed") {
+                resolve(job);
+              }
+            });
+            // Push a placeholder for this entry so we can track it
+            results.push({
+              title: entry.title,
+              doi: entry.doi,
+              _job_id: job_id,
+              _stages: bibStages,
+              _status: "running",
+            });
+            setBibResults({ total: entries.length, results: [...results] });
+            stopPollRef.current = stop;
+          });
+
+          // Replace the placeholder with the final result
+          const idx = results.findIndex((r) => r._job_id === job_id);
+          if (idx >= 0) {
+            if (job.status === "completed" && job.result) {
+              results[idx] = {
+                ...job.result,
+                title: ((job.result.title as string) && (job.result.title as string) !== "Untitled") ? (job.result.title as string) : entry.title,
+                _stages: job.stages,
+                _status: "completed",
+              };
+            } else {
+              results[idx] = {
+                title: entry.title,
+                doi: entry.doi,
+                error: job.error || "Ingestion failed",
+                _stages: job.stages,
+                _status: "failed",
+              };
+            }
+          }
         } catch (err: any) {
           results.push({
             title: entry.title,
@@ -173,6 +310,7 @@ export default function UploadPage() {
     } finally {
       clearInterval(timer);
       setLoading(false);
+      cleanup();
     }
   };
 
@@ -237,6 +375,7 @@ export default function UploadPage() {
               <span className="timer">({elapsed}s)</span>
             )}
           </p>
+          {showStages && <StageIndicator stages={stages} chunks={jobChunks} />}
           {warnings.map((w, i) => (
             <p key={i} className="warning-line">
               Warning: {w}
@@ -252,6 +391,7 @@ export default function UploadPage() {
             <thead>
               <tr>
                 <th>Title</th>
+                <th>Progress</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -260,10 +400,17 @@ export default function UploadPage() {
                 <tr key={i}>
                   <td>{r.title || r.doi || "Unknown"}</td>
                   <td>
+                    {r._stages ? (
+                      <StageIndicator stages={r._stages} chunks={r.chunks} />
+                    ) : null}
+                  </td>
+                  <td>
                     {r.skipped ? (
                       <span className="chip chip-skip">Skipped — {r.reason}</span>
                     ) : r.error ? (
                       <span className="chip chip-error">{r.error}</span>
+                    ) : r._status === "running" ? (
+                      <span className="chip chip-loading">Processing...</span>
                     ) : r.duplicate ? (
                       <span className="chip chip-dup">Duplicate</span>
                     ) : r.shared ? (
