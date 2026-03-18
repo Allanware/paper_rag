@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,17 +96,22 @@ class PaperService:
         *,
         doi: str | None = None,
         force: bool = False,
+        on_stage: Callable[[str, str], None] | None = None,
     ) -> IngestionOutcome:
         """Shared ingestion logic for PDF upload and DOI add.
 
         Flow: resolve DOI -> check duplicate -> fetch PDF (if needed)
         -> resolve Crossref metadata -> parse PDF -> chunk -> store.
+
+        *on_stage(stage, status)* is called at stage transitions when provided.
         """
         warnings: list[str] = []
+        _notify = on_stage or (lambda _s, _st: None)
 
         project = scope.name if isinstance(scope, ProjectScope) else None
 
         # --- Step 1: Resolve DOI (cheap, before expensive parsing) ---
+        _notify("fetch", "in_progress")
         if not doi and pdf_path:
             doi = extract_doi_from_raw_pdf(pdf_path)
             if doi:
@@ -112,9 +119,10 @@ class PaperService:
 
         # --- Step 2: DOI required gate ---
         if not doi and pdf_path:
-            parsed = parse_pdf(pdf_path)
+            parsed = await asyncio.to_thread(parse_pdf, pdf_path)
             doi = parsed.metadata.get("doi")
             if not doi:
+                _notify("fetch", "failed")
                 return IngestionError(
                     paper_id=None,
                     title=parsed.title,
@@ -125,6 +133,7 @@ class PaperService:
                 )
             logger.info("Extracted DOI from parsed PDF text: %s", doi)
         elif not doi:
+            _notify("fetch", "failed")
             return IngestionError(
                 paper_id=None,
                 title="",
@@ -141,6 +150,8 @@ class PaperService:
         if not force:
             outcome = self._check_duplicate(doi, scope)
             if outcome is not None:
+                for _s in ("fetch", "parse", "embed"):
+                    _notify(_s, "done")
                 return outcome
         else:
             existing = self.store.find_paper_by_doi(doi)
@@ -156,6 +167,8 @@ class PaperService:
         # --- Step 3b: Claim DOI to prevent concurrent ingestion ---
         if force_old_paper_id:
             if not self.log.force_claim(doi):
+                for _s in ("fetch", "parse", "embed"):
+                    _notify(_s, "done")
                 return DuplicateResult(
                     paper_id=None,
                     title="",
@@ -163,6 +176,8 @@ class PaperService:
                     message=f"Paper with DOI {doi} is already being re-ingested by another worker.",
                 )
         elif not self.log.try_claim(doi):
+            for _s in ("fetch", "parse", "embed"):
+                _notify(_s, "done")
             return DuplicateResult(
                 paper_id=None,
                 title="",
@@ -174,6 +189,7 @@ class PaperService:
         if pdf_path is None:
             pdf_path = await fetch_pdf_for_doi(doi)
             if not pdf_path:
+                _notify("fetch", "failed")
                 if force_old_paper_id:
                     self.log.force_release(doi)
                 else:
@@ -189,7 +205,9 @@ class PaperService:
                     error="Could not fetch PDF from any open-access source. Please upload manually.",
                 )
 
+        _notify("fetch", "done")
         # --- Step 4: Resolve metadata via Crossref ---
+        _notify("parse", "in_progress")
         paper_meta: dict = {"title": "", "authors": [], "year": 0, "journal": "", "doi": doi}
         try:
             crossref_meta = await resolve_doi(doi)
@@ -200,11 +218,15 @@ class PaperService:
 
         # --- Step 5: Parse PDF if not already parsed ---
         if parsed is None:
-            parsed = parse_pdf(pdf_path)
+            parsed = await asyncio.to_thread(parse_pdf, pdf_path)
         if parsed.error:
             warnings.append(f"PDF parsing error: {parsed.error}")
             if not parsed.sections:
-                _unlink_pdf(doi)
+                _notify("parse", "failed")
+                try:
+                    _unlink_pdf(doi)
+                except Exception as e:
+                    logger.error("PDF cleanup failed for %s: %s", doi, e)
                 if force_old_paper_id:
                     self.log.force_release(doi)
                 else:
@@ -223,7 +245,9 @@ class PaperService:
         if not paper_meta["title"]:
             paper_meta["title"] = parsed.title
 
+        _notify("parse", "done")
         # --- Step 6: Chunk + store ---
+        _notify("embed", "in_progress")
         paper_id = str(uuid.uuid4())
         projects = [project] if project else [CORE_MARKER]
         paper = Paper(
@@ -243,7 +267,11 @@ class PaperService:
             logger.warning("Truncating %d chunks to %d for DOI %s", len(chunks), MAX_CHUNKS, doi)
             chunks = chunks[:MAX_CHUNKS]
         if not chunks:
-            _unlink_pdf(doi)
+            _notify("embed", "failed")
+            try:
+                _unlink_pdf(doi)
+            except Exception as e:
+                logger.error("PDF cleanup failed for %s: %s", doi, e)
             if force_old_paper_id:
                 self.log.force_release(doi)
             else:
@@ -276,10 +304,14 @@ class PaperService:
         ]
 
         try:
-            self.store.add_chunks(texts, metadatas)
+            await asyncio.to_thread(self.store.add_chunks, texts, metadatas)
         except Exception as e:
+            _notify("embed", "failed")
             logger.error("Embedding/storage failed for %s: %s", doi, e)
-            _unlink_pdf(doi)
+            try:
+                _unlink_pdf(doi)
+            except Exception as ue:
+                logger.error("PDF cleanup failed for %s: %s", doi, ue)
             if force_old_paper_id:
                 self.log.force_release(doi)
             else:
@@ -296,6 +328,7 @@ class PaperService:
             )
 
         paper.chunk_count = len(chunks)
+        _notify("embed", "done")
 
         # --- Step 7: Release force lock ---
         if force_old_paper_id:
@@ -496,6 +529,7 @@ class PaperService:
         *,
         doi: str | None = None,
         force: bool = False,
+        on_stage: Callable[[str, str], None] | None = None,
     ) -> IngestionOutcome:
         """Ingest a paper and route it to the catalog/project in one call.
 
@@ -504,15 +538,22 @@ class PaperService:
         - SharedResult / MovedToCoreResult → route metadata (no chunk rollback on failure).
         - IngestResult → route + cleanup old force paper (rollback on failure).
         """
-        result = await self.ingest_pdf(pdf_path, scope, doi=doi, force=force)
+        _notify = on_stage or (lambda _s, _st: None)
+        result = await self.ingest_pdf(pdf_path, scope, doi=doi, force=force, on_stage=on_stage)
 
-        if isinstance(result, (DuplicateResult, IngestionError)):
+        if isinstance(result, DuplicateResult):
+            _notify("route", "done")
             return result
+        if isinstance(result, IngestionError):
+            return result
+
+        _notify("route", "in_progress")
 
         if isinstance(result, (SharedResult, MovedToCoreResult)):
             try:
                 self.route_paper(result, scope=scope)
             except Exception as e:
+                _notify("route", "failed")
                 logger.error("Metadata routing failed for %s: %s", type(result).__name__, e)
                 return IngestionError(
                     paper_id=result.paper_id,
@@ -522,6 +563,7 @@ class PaperService:
                     error=f"Metadata routing failed: {e}",
                     warnings=[f"Metadata routing failed: {e}"],
                 )
+            _notify("route", "done")
             return result
 
         # IngestResult — route, then cleanup old paper on force
@@ -531,9 +573,11 @@ class PaperService:
             self.route_paper(result, scope=scope)
             self.cleanup_force_old_paper(result, force_ctx, scope)
         except Exception as e:
+            _notify("route", "failed")
             logger.error("Metadata routing failed for IngestResult: %s — rolling back", e)
             return self.rollback_new_ingest(result, result.doi, e, force_ctx)
 
+        _notify("route", "done")
         return result
 
     # ------------------------------------------------------------------

@@ -28,7 +28,12 @@ async def lifespan(app: FastAPI):
     # workers first-touching the same new DB file would race on the
     # exclusive lock needed by PRAGMA journal_mode=WAL.
     from backend.ingestion.dependencies import get_auth_db, get_metadata_db
-    get_metadata_db()
+    mdb = get_metadata_db()
+
+    # Mark orphaned jobs from previous crashes as failed
+    stale_count = mdb.job_cleanup_stale()
+    if stale_count:
+        logger.info("Cleaned up %d stale ingestion job(s) from previous run", stale_count)
 
     # Seed admin user on startup
     if backend.config.settings.admin_password:

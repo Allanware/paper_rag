@@ -104,6 +104,19 @@ class MetadataDB:
                 doi_lower   TEXT PRIMARY KEY,
                 claimed_at  TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ingestion_jobs (
+                job_id       TEXT PRIMARY KEY,
+                status       TEXT NOT NULL DEFAULT 'pending',
+                stage_fetch  TEXT DEFAULT 'pending',
+                stage_parse  TEXT DEFAULT 'pending',
+                stage_embed  TEXT DEFAULT 'pending',
+                stage_route  TEXT DEFAULT 'pending',
+                result_json  TEXT,
+                error        TEXT,
+                created_at   TEXT NOT NULL,
+                updated_at   TEXT NOT NULL
+            );
         """)
 
     # ------------------------------------------------------------------ #
@@ -450,3 +463,90 @@ class MetadataDB:
                 (project,),
             )
             self._conn.commit()
+
+    # ------------------------------------------------------------------ #
+    # Ingestion jobs (background job tracking)
+    # ------------------------------------------------------------------ #
+
+    _STALE_JOB_SECONDS = 1800  # 30 minutes
+
+    def job_create(self, job_id: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO ingestion_jobs (job_id, status, created_at, updated_at) "
+                "VALUES (?, 'pending', ?, ?)",
+                (job_id, now, now),
+            )
+            self._conn.commit()
+
+    def job_get(self, job_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT job_id, status, stage_fetch, stage_parse, stage_embed, stage_route, "
+                "result_json, error, created_at, updated_at FROM ingestion_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "job_id": row["job_id"],
+            "status": row["status"],
+            "stages": {
+                "fetch": row["stage_fetch"],
+                "parse": row["stage_parse"],
+                "embed": row["stage_embed"],
+                "route": row["stage_route"],
+            },
+            "result": json.loads(row["result_json"]) if row["result_json"] else None,
+            "error": row["error"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def job_update_stage(self, job_id: str, stage: str, stage_status: str) -> None:
+        col = f"stage_{stage}"
+        if col not in ("stage_fetch", "stage_parse", "stage_embed", "stage_route"):
+            raise ValueError(f"Invalid stage: {stage}")
+        now = datetime.now(timezone.utc).isoformat()
+        # Also set overall status to 'running' when any stage starts
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE ingestion_jobs SET {col} = ?, status = 'running', updated_at = ? "
+                "WHERE job_id = ?",
+                (stage_status, now, job_id),
+            )
+            self._conn.commit()
+
+    def job_complete(self, job_id: str, result_json: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE ingestion_jobs SET status = 'completed', result_json = ?, updated_at = ? "
+                "WHERE job_id = ?",
+                (result_json, now, job_id),
+            )
+            self._conn.commit()
+
+    def job_fail(self, job_id: str, error: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE ingestion_jobs SET status = 'failed', error = ?, updated_at = ? "
+                "WHERE job_id = ?",
+                (error, now, job_id),
+            )
+            self._conn.commit()
+
+    def job_cleanup_stale(self) -> int:
+        """Mark orphaned running/pending jobs as failed. Returns count of cleaned jobs."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=self._STALE_JOB_SECONDS)).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE ingestion_jobs SET status = 'failed', error = 'Worker crashed or restarted', updated_at = ? "
+                "WHERE status IN ('pending', 'running') AND updated_at < ?",
+                (now, cutoff),
+            )
+            self._conn.commit()
+        return cur.rowcount

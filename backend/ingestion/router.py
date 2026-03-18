@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import uuid
+from pathlib import Path
 
 import bibtexparser
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -9,15 +12,71 @@ from pydantic import BaseModel
 
 import backend.config
 from backend.auth.dependencies import get_current_user
-from backend.ingestion.dependencies import get_paper_service
+from backend.ingestion.dependencies import get_metadata_db, get_paper_service
 from backend.ingestion.metadata import extract_doi
-from backend.models import IngestResult
+from backend.models import IngestResult, PaperScope
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/papers", tags=["papers"])
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB
+
+# Limit concurrent ingestion jobs per worker. Parsing and embedding are
+# CPU-bound — running multiple simultaneously starves them all.
+# One semaphore per event loop (i.e. per uvicorn worker).
+_ingestion_semaphore = asyncio.Semaphore(1)
+
+
+async def _run_job(
+    job_id: str,
+    pdf_path: Path | None,
+    scope: PaperScope,
+    *,
+    doi: str | None = None,
+    force: bool = False,
+    temp_dest: Path | None = None,
+) -> None:
+    """Background task: run ingestion and write progress to the job table."""
+    async with _ingestion_semaphore:
+        db = get_metadata_db()
+
+        def on_stage(stage: str, status: str) -> None:
+            try:
+                db.job_update_stage(job_id, stage, status)
+            except Exception:
+                logger.exception("Failed to update job %s stage %s", job_id, stage)
+
+        try:
+            service = get_paper_service()
+            result = await service.ingest_and_route(
+                pdf_path, scope, doi=doi, force=force, on_stage=on_stage,
+            )
+
+            # File cleanup / rename (same as old synchronous upload_pdf)
+            if temp_dest is not None:
+                if isinstance(result, IngestResult):
+                    rdoi = result.doi
+                    if rdoi and temp_dest.exists():
+                        doi_filename = rdoi.replace("/", "_") + ".pdf"
+                        doi_dest = temp_dest.parent / doi_filename
+                        try:
+                            if doi_dest != temp_dest:
+                                temp_dest.replace(doi_dest)
+                        except OSError as e:
+                            logger.error("PDF rename %s -> %s failed: %s", temp_dest, doi_dest, e)
+                else:
+                    if temp_dest.exists():
+                        temp_dest.unlink()
+
+            serialized = result._serialize()
+            db.job_complete(job_id, json.dumps(serialized))
+        except Exception as exc:
+            logger.exception("Background ingestion job %s failed", job_id)
+            db.job_fail(job_id, str(exc))
+            # Clean up temp file on unexpected failure
+        if temp_dest is not None and temp_dest.exists():
+            temp_dest.unlink(missing_ok=True)
 
 
 @router.post("")
@@ -55,25 +114,12 @@ async def upload_pdf(
         dest.unlink(missing_ok=True)
         raise HTTPException(status_code=413, detail="File too large. Maximum PDF size is 100 MB.")
 
-    result = await service.ingest_and_route(dest, scope, force=force)
-
-    # File cleanup / rename (HTTP-only concern)
-    if isinstance(result, IngestResult):
-        doi = result.doi
-        if doi and dest.exists():
-            doi_filename = doi.replace("/", "_") + ".pdf"
-            doi_dest = dest.parent / doi_filename
-            try:
-                if doi_dest != dest:
-                    dest.replace(doi_dest)
-            except OSError as e:
-                logger.error("PDF rename %s -> %s failed: %s", dest, doi_dest, e)
-    else:
-        # Duplicate, shared, moved-to-core, or error — remove temp file
-        if dest.exists():
-            dest.unlink()
-
-    return result._serialize()
+    # Create background job
+    db = get_metadata_db()
+    job_id = str(uuid.uuid4())
+    db.job_create(job_id)
+    asyncio.create_task(_run_job(job_id, dest, scope, force=force, temp_dest=dest))
+    return {"job_id": job_id}
 
 
 class DoiRequest(BaseModel):
@@ -97,10 +143,21 @@ async def add_by_doi(body: DoiRequest, user: dict = Depends(get_current_user)):
     if not doi:
         raise HTTPException(status_code=400, detail="Invalid DOI")
 
-    result = await service.ingest_and_route(
-        None, scope, doi=doi, force=body.force,
-    )
-    return result._serialize()
+    # Create background job
+    db = get_metadata_db()
+    job_id = str(uuid.uuid4())
+    db.job_create(job_id)
+    asyncio.create_task(_run_job(job_id, None, scope, doi=doi, force=body.force))
+    return {"job_id": job_id}
+
+
+@router.get("/jobs/{job_id}")
+async def get_job_status(job_id: str, user: dict = Depends(get_current_user)):
+    db = get_metadata_db()
+    job = db.job_get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
 
 
 @router.post("/bib")
