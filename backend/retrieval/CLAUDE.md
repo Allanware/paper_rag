@@ -55,12 +55,12 @@ Three layers of filtering enforce scope:
 
 | Parameter | Default | Where | Meaning |
 |-----------|---------|-------|---------|
-| `top_k` | 15 | `router.py` QueryRequest | Final number of chunks passed to generation (after reranking + per-paper cap) |
-| `candidates_k` | `top_k * 3` (45) | `search.py` retrieve(), `store.py` search() | Over-retrieval factor: both dense and BM25 fetch this many before RRF + reranking narrows down |
-| `max_per_paper` | 3 | `search.py` retrieve() | Cap chunks per paper after reranking (prevents single-paper dominance) |
+| `top_k` | 20 | `router.py` QueryRequest | Final number of chunks passed to generation (after reranking + per-paper cap) |
+| `candidates_k` | `top_k * 3` (60) | `search.py` retrieve(), `store.py` search() | Over-retrieval factor: both dense and BM25 fetch this many before RRF + reranking narrows down |
+| `max_per_paper` | 4 | `search.py` retrieve() | Cap chunks per paper after reranking (prevents single-paper dominance) |
 | `rrf_k` | 60 | `store.py` _reciprocal_rank_fusion() | RRF smoothing constant: `score = 1/(k + rank + 1)`. Higher k reduces the gap between high and low ranks |
 | `max_feedback_rounds` | 1 | `.env` / `config.py` | Self-feedback iterations (0 disables stage 4 entirely) |
-| `feedback_top_k` | 5 | `.env` / `config.py` | Chunks retrieved per gap query during feedback re-retrieval |
+| `feedback_top_k` | 8 | `.env` / `config.py` | Chunks retrieved per gap query during feedback re-retrieval |
 | `feedback max_tokens` | 512 | `feedback.py` | Token limit for the feedback LLM call (gap identification, not generation) |
 | `gap_queries` | max 3 | `feedback.py` _parse_feedback() | Max number of re-retrieval queries extracted from feedback response |
 

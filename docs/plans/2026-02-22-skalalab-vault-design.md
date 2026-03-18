@@ -19,7 +19,6 @@ A scientific paper RAG system for the Skalalab research group. PDF-only, English
 | Aspect | second-brain | Skalalab-vault |
 |--------|-------------|----------------|
 | Data types | Text, PDF, DOCX, audio, images | PDF only |
-| Telegram | Ingest + query | Query + DOI-based add + project management |
 | Web UI | Upload, query, manage | Upload, query, manage (primary interface) |
 | Parsing | `pypdf` (flat text) | Docling (hierarchy, tables, figures) |
 | Chunking | Sentence-aware, structure-agnostic | Section-aware (follows paper structure) |
@@ -34,7 +33,7 @@ A scientific paper RAG system for the Skalalab research group. PDF-only, English
 ```
 skalalab-vault/
 ├── backend/
-│   ├── main.py                    # FastAPI app with lifespan (telegram bot)
+│   ├── main.py                    # FastAPI app
 │   ├── config.py                  # Pydantic Settings
 │   ├── models.py                  # Shared data models (Paper, Chunk, Project)
 │   ├── ingestion/
@@ -53,10 +52,8 @@ skalalab-vault/
 │   │   ├── generator.py           # LLM answer generation with inline citations
 │   │   ├── verifier.py            # Post-hoc citation verification
 │   │   └── router.py              # POST /query
-│   ├── management/
-│   │   └── router.py              # Projects CRUD, paper listing/deletion
-│   └── telegram/
-│       └── bot.py                 # Query + DOI add + project management
+│   └── management/
+│       └── router.py              # Projects CRUD, paper listing/deletion
 ├── frontend/
 │   └── src/
 │       ├── App.tsx
@@ -147,7 +144,7 @@ PDF file upload
   → Save raw PDF to data/raw/
 ```
 
-### DOI Add (Telegram / Web UI)
+### DOI Add (Web UI)
 
 ```
 DOI URL
@@ -263,26 +260,6 @@ Query
 
 LLM calls per query: ~12 (10 RCS + 1 generation + 1 verification).
 
-## Telegram Bot
-
-Scoped to query + lightweight paper/project management. No PDF upload (use web UI for that).
-
-### Handlers
-
-**Text messages** (no command prefix): treated as a query. Runs the full retrieval pipeline, returns cited answer. Long answers split across multiple messages.
-
-**Commands:**
-- `/create <name> [description]` — create a new project
-- `/list` — list all projects with paper counts
-- `/add <doi_url> [project]` — fetch paper by DOI, parse, add to project (defaults to "general" if no project specified)
-- `/scope <project>` — set project context for all subsequent queries
-- `/scope` — show current scope
-- `/scope all` — reset to query all papers
-
-### Allow list
-
-Same pattern as second-brain: `TELEGRAM_ALLOWED_USER_IDS` env var.
-
 ## Web UI
 
 React + Vite + TypeScript. Three pages.
@@ -350,8 +327,6 @@ GET  /health
 ```python
 class Settings(BaseSettings):
     anthropic_api_key: str = ""
-    telegram_bot_token: str = ""
-    telegram_allowed_user_ids: list[int] = []
     llm_model: str = "claude-sonnet-4-6-20250620"
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
@@ -373,7 +348,6 @@ Carried from second-brain where applicable, new additions marked.
 | `uvicorn[standard]` | ASGI server | No |
 | `chromadb` | Vector database | No |
 | `sentence-transformers` | BGE-M3 embeddings + BGE-reranker | No |
-| `python-telegram-bot` | Telegram bot | No |
 | `anthropic` | Claude API (generation, RCS, verification) | No |
 | `pydantic-settings` | Configuration | No |
 | `rank-bm25` | BM25 keyword search | No |
@@ -394,4 +368,3 @@ Mirror second-brain's pytest structure. Key test areas:
 - `test_generator.py` — Citation format in generated answers
 - `test_verifier.py` — Post-hoc citation verification
 - `test_api.py` — All REST endpoints
-- `test_telegram.py` — Bot command handlers

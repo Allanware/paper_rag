@@ -115,9 +115,6 @@ Admin seeded on startup from `ADMIN_USERNAME` + `ADMIN_PASSWORD` env vars.
 - Opens panel showing member list
 - Creator/admin: username input to add, X to remove members
 
-## Telegram Bot
-- Disabled for now (removed from startup lifespan)
-
 ## Dependencies (new)
 - `python-jose[cryptography]` — JWT encoding/decoding
 - `passlib[bcrypt]` — password hashing

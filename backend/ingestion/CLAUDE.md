@@ -26,7 +26,7 @@ PDF/DOI
 | `store.py` | ChromaDB vector store + hybrid RRF retrieval (combines dense + BM25 results). |
 | `metadata.py` | DOI regex extraction from text + Crossref API resolution. Titles are whitespace-normalized (handles inline HTML like `<i>`). |
 | `ingestion_log.py` | Per-DOI ingestion state tracking (success/failed/partial). |
-| `pdf_fetcher.py` | Multi-source PDF fetcher: tries Unpaywall, Semantic Scholar, PMC in order. |
+| `pdf_fetcher.py` | Multi-source PDF fetcher: aggregates candidate URLs from Unpaywall, OpenAlex, Semantic Scholar, Crossref, and Europe PMC; expands landing pages; prefers repository copies; optionally uses Playwright for challenge-protected publisher hosts. |
 | `catalog.py` | PaperCatalog: manages `data/core_papers.json` (core papers with `core=true`). |
 | `dependencies.py` | Singleton DI container: lazy-inits embedder, store, BM25, reranker, ingestion log, catalog, project manager. `reset()` clears singletons + frees GPU memory. |
 | `router.py` | Thin HTTP adapters: `POST /papers` (upload PDF), `POST /papers/doi` (fetch by DOI + ingest), `POST /papers/bib` (parse .bib). Delegates to `PaperService.resolve_and_authorize()` + `ingest_and_route()`. |

@@ -46,21 +46,33 @@ All settings via `.env` (loaded by pydantic-settings in `config.py`):
 | `ANTHROPIC_API_KEY` | Direct Anthropic API key |
 | `ANTHROPIC_AUTH_TOKEN` | Bearer token (proxy auth, takes precedence if `base_url` set) |
 | `ANTHROPIC_BASE_URL` | Custom API endpoint (proxy) |
+| `GEMINI_API_KEY` | Gemini API key used as fallback when Anthropic fails |
+| `GEMINI_BASE_URL` | Gemini API endpoint (default: `https://generativelanguage.googleapis.com/v1beta`) |
 | `LLM_MODEL` | Model name for generation and feedback (default: `claude-sonnet-4-6`) |
+| `GEMINI_MODEL` | Gemini fallback model for generation and feedback (default: `gemini-3-flash-preview`) |
 | `VERIFIER_MODEL` | Model for citation verification (default: `claude-haiku-4-5-20251001`) |
+| `GEMINI_VERIFIER_MODEL` | Gemini fallback model for citation verification (default: `gemini-3-flash-preview`) |
 | `LLM_TEMPERATURE` | LLM temperature for generation/feedback/verification (default: `0.1`) |
+| `LLM_MAX_OUTPUT_TOKENS` | Max output tokens for answer generation (default: `16384`) |
+| `VERIFIER_MAX_OUTPUT_TOKENS` | Max output tokens for citation verification (default: `16384`) |
+| `FEEDBACK_MAX_OUTPUT_TOKENS` | Max output tokens for self-feedback prompts (default: `1024`) |
+| `GEMINI_GENERATION_THINKING_LEVEL` | Gemini thinking level for answer generation fallback calls (default: `high`) |
+| `GEMINI_FEEDBACK_THINKING_LEVEL` | Gemini thinking level for self-feedback fallback calls (default: `low`) |
+| `GEMINI_VERIFIER_THINKING_LEVEL` | Gemini thinking level for citation verifier fallback calls (default: `minimal`) |
 | `EMBEDDING_MODEL` | Embedding model (default: `BAAI/bge-m3`) |
 | `RERANKER_MODEL` | Reranker model (default: `BAAI/bge-reranker-v2-m3`) |
 | `CROSSREF_EMAIL` | Email for Crossref API polite pool |
+| `ENABLE_BROWSER_PDF_FALLBACK` | Enable Playwright-based DOI PDF fallback for challenge-protected hosts (default: `false`) |
+| `BROWSER_PDF_FALLBACK_TIMEOUT_MS` | Timeout per Playwright navigation when browser fallback is enabled (default: `30000`) |
 | `MAX_FEEDBACK_ROUNDS` | Self-feedback loop iterations (default: `1`, `0` to disable) |
-| `FEEDBACK_TOP_K` | Chunks retrieved per gap query in feedback (default: `5`) |
-| `PARSE_TIMEOUT` | PDF parsing timeout in seconds (default: `120`) |
+| `FEEDBACK_TOP_K` | Chunks retrieved per gap query in feedback (default: `8`) |
+| `PARSE_TIMEOUT` | PDF parsing timeout in seconds (default: `300`) |
 | `DATA_DIR` | Root data directory (default: `./data`) |
 | `JWT_SECRET` | JWT signing secret (required for auth) |
 | `ADMIN_USERNAME` | Admin account username (default: `admin`) |
 | `ADMIN_PASSWORD` | Admin account password (hashed on startup) |
 
-`get_anthropic_client()` handles both direct API key and proxy auth token. `base_url` is always added if set. For credentials, `auth_token` takes precedence over `api_key` regardless of `base_url`.
+Anthropic remains the primary provider. If `GEMINI_API_KEY` is also set, query-time LLM calls fall back to Gemini when Anthropic requests fail. `get_anthropic_client()` handles both direct API key and proxy auth token. `base_url` is always added if set. For credentials, `auth_token` takes precedence over `api_key` regardless of `base_url`.
 
 ## Data directory layout
 
