@@ -17,6 +17,7 @@ dependencies = [
     "passlib[bcrypt]>=1.7",
     "bibtexparser>=1.4.4",
     "slowapi>=0.1.9",
+    "playwright>=1.54",
 ]
 
 [dependency-groups]
