@@ -51,6 +51,24 @@ def _build_known_key_map(results: list[SearchResult]) -> dict[str, str]:
     return known
 
 
+def _bracket_narrative_citations(answer: str, known_keys: dict[str, str]) -> str:
+    """Rewrite 'Quinn et al. (2013)' as 'Quinn et al. [Quinn et al., 2013]' so the verifier,
+    reference list and frontend footnotes see it. Only keys of retrieved papers are touched."""
+    match = _REFS_HEADING_RE.search(answer)
+    body, refs = (answer[: match.start()], answer[match.start() :]) if match else (answer, "")
+    for raw_key in known_keys.values():
+        names, _, year = raw_key.rpartition(", ")
+        if not names:
+            continue
+        names_re = r"\s+".join("(?:&|and)" if t == "&" else re.escape(t) for t in names.split())
+        body = re.sub(
+            rf"\b({names_re})\s*\({re.escape(year)}\)",
+            lambda m, key=raw_key: f"{m.group(1)} [{key}]",
+            body,
+        )
+    return body + refs
+
+
 def _canonicalize_citation_fragment(fragment: str, known_keys: dict[str, str]) -> str | None:
     text = re.sub(r"^\[\d+\]\s*", "", fragment.strip())
     text = text.strip("[]")
@@ -265,6 +283,8 @@ async def query(req: QueryRequest, user: dict | None = Depends(get_optional_user
     answer, results = self_feedback_loop(
         req.question, answer, results, project=req.project, core_only=core_only,
     )
+
+    answer = _bracket_narrative_citations(answer, _build_known_key_map(results))
 
     # Stage 5: Citation verification (non-fatal — return unverified answer on failure)
     try:

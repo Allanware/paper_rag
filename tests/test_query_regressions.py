@@ -54,6 +54,39 @@ class TestQueryRegressions:
         assert response["references"][0]["paper_id"] == "p1"
 
     @pytest.mark.anyio
+    async def test_query_brackets_narrative_citations_before_verification(self):
+        """'Quinn et al. (2013) used ...' must be verified and listed like a bracketed citation."""
+        results = [
+            _result(authors="Quinn et al., 2013", paper_id="p1"),
+            _result(authors="Georgakoudi & Quinn, 2023", paper_id="p2"),
+        ]
+        answer = (
+            "Quinn et al. (2013) used 755 nm. Georgakoudi and Quinn (2023) review it. "
+            "Bottiroli et al. (2000) is not in the evidence."
+        )
+        verifier_input = {}
+
+        def _verify(text, _results):
+            verifier_input["answer"] = text
+            return text
+
+        with patch("backend.retrieval.router.retrieve", return_value=results), \
+             patch("backend.retrieval.router.generate_answer", return_value=answer), \
+             patch("backend.retrieval.router.self_feedback_loop", return_value=(answer, results)), \
+             patch("backend.retrieval.router.verify_citations", side_effect=_verify):
+            response = await query(
+                QueryRequest(question="test?"),
+                user={"sub": 1, "username": "admin", "is_admin": True},
+            )
+
+        assert verifier_input["answer"] == (
+            "Quinn et al. [Quinn et al., 2013] used 755 nm. "
+            "Georgakoudi and Quinn [Georgakoudi & Quinn, 2023] review it. "
+            "Bottiroli et al. (2000) is not in the evidence."
+        )
+        assert {r["paper_id"] for r in response["references"]} == {"p1", "p2"}
+
+    @pytest.mark.anyio
     async def test_query_structured_references_normalize_and_vs_ampersand(self):
         """Structured references should match cited keys even when answer uses 'and' and metadata uses '&'."""
         result = _result(authors="Smith & Jones, 2022")

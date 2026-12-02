@@ -20,7 +20,7 @@ PDF/DOI
 |------|---------------|
 | `parser.py` | Docling PDF parsing: section tree, tables→markdown, figure captions. Timeout: 120s. |
 | `chunker.py` | Merges small sections (<50 chars), splits large ones (>1000 chars) with sentence-aware splitting + 200-char overlap. Tables and figure captions are never split or merged. |
-| `embedder.py` | SentenceTransformer wrapper for BAAI/bge-m3. Exposes `embed()` and `dimension` property. |
+| `embedder.py` | SentenceTransformer wrapper for BAAI/bge-m3 (fp16 on GPU). Exposes `embed()` and `dimension` property. |
 | `bm25_index.py` | BM25 lexical index with JSON persistence (`data/bm25_index.json`). |
 | `reranker.py` | Cross-encoder reranker (BAAI/bge-reranker-v2-m3). Scores (query, chunk) pairs. |
 | `store.py` | ChromaDB vector store + hybrid RRF retrieval (combines dense + BM25 results). |

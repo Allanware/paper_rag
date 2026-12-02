@@ -1,0 +1,17 @@
+# Local LLM (Strata, Inkling-2-Mini SQ-15) for skalalab-vault's query pipeline.
+# Install: sudo install -m644 deploy/strata-vault.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now strata-vault
+[Unit]
+Description=Strata local LLM for skalalab-vault
+After=network.target
+Before=skalalab-vault.service
+
+[Service]
+User=useradmin
+ExecStart=/home/useradmin/.local/bin/strata serve --profile /home/useradmin/Documents/skalalab-vault/deploy/strata-sq15.json --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=30
+# Pins ~12 GB of expert weights in RAM; keeps the desktop's OOM killer away from it.
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

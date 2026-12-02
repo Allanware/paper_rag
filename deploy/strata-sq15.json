@@ -1,0 +1,43 @@
+{
+ "exe": "component:strata-inkling",
+ "args": [
+  "--native",
+  "/mnt/models/strata-data/models/models/inkling-2-mini/Inkling-2-Mini-SQ-15.strata",
+  "--max-context",
+  "32768",
+  "--vision",
+  "/mnt/models/strata-data/models/models/inkling-2-mini/Inkling-2-Mini-Vision-v2.strata",
+  "--vision-reader",
+  "gpu",
+  "--vram-experts-gb",
+  "9.0",
+  "--kv-offload",
+  "on"
+ ],
+ "cwd": "/home/useradmin/.local/share/strata/components/control/0.1.72",
+ "tokenizer": "/mnt/models/strata-data/models/packs/inkling-2-mini-sq-15/tokenizer",
+ "model_name": "inkling-2-mini-sq-15",
+ "arch": "inkling2_loop",
+ "log": "/home/useradmin/.local/share/strata/install/strata-inkling-2-mini-sq-15.log",
+ "lib_dirs": [],
+ "port": 8080,
+ "drafting": "auto",
+ "parallel": 1,
+ "gpu": 0,
+ "gpus_asked": true,
+ "args_written": [
+  "--native",
+  "/mnt/models/strata-data/models/models/inkling-2-mini/Inkling-2-Mini-SQ-15.strata",
+  "--max-context",
+  "32768",
+  "--vision",
+  "/mnt/models/strata-data/models/models/inkling-2-mini/Inkling-2-Mini-Vision-v2.strata",
+  "--vision-reader",
+  "gpu",
+  "--vram-experts-gb",
+  "9.0",
+  "--kv-offload",
+  "on"
+ ],
+ "reasoning_effort": "none"
+}

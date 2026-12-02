@@ -12,7 +12,7 @@ Scientific paper RAG system for the Skalalab research group. Ingests PDFs (via u
 uv sync                              # install dependencies
 cp .env.example .env                 # fill in API keys
 uv run uvicorn backend.main:app --reload --port 8001       # dev (hot-reload, single worker)
-uv run uvicorn backend.main:app --host 0.0.0.0 --port 8001 --workers 4  # production (4 workers, LAN-accessible)
+uv run uvicorn backend.main:app --host 0.0.0.0 --port 8001 --workers 2  # production (2 workers, LAN-accessible; the GPU is shared with the local LLM)
 ```
 
 Frontend (dev):
@@ -32,7 +32,7 @@ cp .env.example .env
 # ALLOWED_ORIGINS=https://skala-lab-vault.org,https://www.skala-lab-vault.org
 
 cd frontend && npm run build
-uv run uvicorn backend.main:app --host 127.0.0.1 --port 8001 --workers 4
+uv run uvicorn backend.main:app --host 127.0.0.1 --port 8001 --workers 2
 ```
 
 Reverse proxy:
@@ -40,6 +40,10 @@ Reverse proxy:
 - A ready-to-adapt Caddy config is in [deploy/Caddyfile.example](/home/useradmin/Documents/skalalab-vault/deploy/Caddyfile.example).
 - The app is rooted at `/`, so visiting `https://skala-lab-vault.org/` loads the main query page.
 - `www.skala-lab-vault.org` should redirect to the apex domain.
+
+Local LLM:
+- Queries use a local Strata server (Inkling-2-Mini SQ-15) on `127.0.0.1:8080`: `deploy/strata-vault.service` runs `deploy/strata-sq15.json`, and `.env` points `ANTHROPIC_BASE_URL` at it.
+- VRAM budget on the 24 GB card: Strata ~15 GiB (expert cap `--vram-experts-gb 9.0`), ~3 GiB per vault worker (fp16 embedder + reranker). More workers or a higher cap risks CUDA OOM.
 
 ## Running tests
 

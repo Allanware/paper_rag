@@ -1,9 +1,11 @@
+import torch
 from sentence_transformers import CrossEncoder
 
 
 class Reranker:
     def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3"):
-        self._model = CrossEncoder(model_name, trust_remote_code=True)
+        half = {"dtype": torch.float16} if torch.cuda.is_available() else None  # see Embedder
+        self._model = CrossEncoder(model_name, trust_remote_code=True, model_kwargs=half)
 
     def rerank(
         self, query: str, texts: list[str], top_k: int | None = None

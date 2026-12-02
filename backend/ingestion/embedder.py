@@ -11,7 +11,10 @@ logger = logging.getLogger(__name__)
 
 class Embedder:
     def __init__(self, model_name: str = "BAAI/bge-m3"):
-        self._model = SentenceTransformer(model_name)
+        # fp16 on GPU: embedder+reranker drop from 5.4 to 3.4 GiB per worker, leaving VRAM for the
+        # local LLM (Strata); top-15 retrieval was unchanged on 11 of 12 benchmark questions.
+        half = {"dtype": torch.float16} if torch.cuda.is_available() else None
+        self._model = SentenceTransformer(model_name, model_kwargs=half)
 
     def embed(self, texts: list[str], batch_size: int = 16) -> list[list[float]]:
         all_embeddings = []
