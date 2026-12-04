@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from html import unescape
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -111,6 +112,58 @@ def is_valid_pdf_file(path: Path) -> bool:
         return False
     with open(path, "rb") as f:
         return f.read(1024).lstrip()[:5] == b"%PDF-"
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"<[^>]+>", "", text).lower())
+
+
+def text_shows_paper(text: str, doi: str, title: str) -> bool:
+    """Whether a PDF's first pages print the DOI, or at least half the title as one unbroken run.
+
+    On the vault's PDFs, 145 of 146 correct ones pass. Misfiled ones (often papers on the same
+    topic) reached at most 0.31 of the title.
+    """
+    text, title = _alnum(text), _alnum(title)
+    if _alnum(doi) in text:
+        return True
+    run = SequenceMatcher(None, title, text, autojunk=False).find_longest_match(0, len(title), 0, len(text))
+    return bool(title) and run.size >= len(title) / 2
+
+
+def _first_pages_text(path: Path, pages: int = 2) -> str:
+    import pypdfium2 as pdfium
+    try:
+        pdf = pdfium.PdfDocument(path)
+    except Exception:
+        return ""
+    try:
+        return " ".join(pdf[i].get_textpage().get_text_range() for i in range(min(pages, len(pdf))))
+    finally:
+        pdf.close()
+
+
+def _first_pages_glyph_text(path: Path, pages: int = 2) -> str:
+    """The same pages read by docling-parse: a PDF without a character map gives pypdfium2 only control
+    codes, but its glyph codes ("/C70/C108") decode to text."""
+    from docling_parse.pdf_parser import DoclingPdfParser
+
+    from backend.ingestion.parser import decode_glyph_names
+    try:
+        doc = DoclingPdfParser(loglevel="fatal").load(path)
+        last = min(pages, doc.number_of_pages())
+        return decode_glyph_names(" ".join(c.text for n in range(1, last + 1) for c in doc.get_page(n).textline_cells))
+    except Exception:
+        return ""
+
+
+async def _crossref_title(doi: str) -> str:
+    from backend.ingestion.metadata import resolve_doi
+    try:
+        return (await resolve_doi(doi))["title"]
+    except Exception as e:
+        logger.warning("Crossref title lookup failed for %s: %s", doi, e)
+        return ""
 
 
 def _default_headers(*, accept: str) -> dict[str, str]:
@@ -834,6 +887,25 @@ async def fetch_pdf_for_doi_result(
 
     browser_candidates: list[PdfUrlCandidate] = []
     attempts: list[str] = []
+    title: list[str] = []  # looked up once, only when a download does not print the DOI
+
+    async def is_this_paper(result: DownloadResult, source: str) -> bool:
+        """Keep a fresh download only if it is this paper: sources do serve other papers' PDFs."""
+        if not result.path:
+            return False
+        text = _first_pages_text(result.path)
+        if _alnum(doi) in _alnum(text):
+            return True
+        if not title:
+            title.append(await _crossref_title(doi))
+        if not title[0] or text_shows_paper(text, doi, title[0]):  # no title: nothing to check against
+            return True
+        if text_shows_paper(_first_pages_glyph_text(result.path), doi, title[0]):
+            return True
+        result.path.unlink(missing_ok=True)
+        logger.warning("%s: PDF for %s is another paper (no DOI or title on its first pages)", source, doi)
+        result.path, result.reason = None, "PDF is another paper"  # each caller records the reason
+        return False
 
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         # Fast path: doi.org content negotiation — many OA publishers
@@ -844,7 +916,7 @@ async def fetch_pdf_for_doi_result(
             dest,
             "doi.org content-negotiation",
         )
-        if doi_pdf_result.path:
+        if await is_this_paper(doi_pdf_result, "doi.org content-negotiation"):
             return FetchOutcome(doi_pdf_result.path, attempts=attempts)
         if doi_pdf_result.reason:
             attempts.append(f"doi.org content-negotiation: {doi_pdf_result.reason}")
@@ -872,7 +944,7 @@ async def fetch_pdf_for_doi_result(
                 continue
 
             result = await _stream_download(client, candidate.url, dest, candidate.source)
-            if result.path:
+            if await is_this_paper(result, candidate.source):
                 return FetchOutcome(result.path, attempts=attempts)
             attempts.append(f"{candidate.source} {candidate.url}: {result.reason}")
             if result.blocked or _is_challenge_prone_host(_url_host(candidate.url)):
@@ -887,7 +959,7 @@ async def fetch_pdf_for_doi_result(
                 rank=0,
             )
             result = await _stream_download(client, pmc_candidate.url, dest, pmc_candidate.source)
-            if result.path:
+            if await is_this_paper(result, pmc_candidate.source):
                 return FetchOutcome(result.path, attempts=attempts)
             attempts.append(f"PMC {pmc_candidate.url}: {result.reason}")
             if result.blocked:
@@ -897,7 +969,7 @@ async def fetch_pdf_for_doi_result(
             pmc_url = await _try_pmc_via_pmid(pmid, client)
             if pmc_url:
                 result = await _stream_download(client, pmc_url, dest, "PMC-via-PMID")
-                if result.path:
+                if await is_this_paper(result, "PMC-via-PMID"):
                     return FetchOutcome(result.path, attempts=attempts)
                 attempts.append(f"PMC-via-PMID {pmc_url}: {result.reason}")
                 if result.blocked:
@@ -917,7 +989,7 @@ async def fetch_pdf_for_doi_result(
             sorted(browser_candidates, key=_candidate_sort_key),
             dest,
         )
-        if browser_result.path:
+        if await is_this_paper(browser_result, "Playwright"):
             return FetchOutcome(browser_result.path, attempts=attempts)
         if browser_result.reason:
             attempts.append(f"Playwright fallback: {browser_result.reason}")

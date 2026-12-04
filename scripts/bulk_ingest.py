@@ -64,26 +64,17 @@ def find_pdf(paper: dict, raw_dir: Path) -> Path | None:
     if not doi:
         return None
 
-    safe_doi = doi_to_filename(doi)
+    def named(directory: Path, name: str) -> Path | None:
+        # File names keep the publisher's DOI case (10.1117_1.JBO...), catalog DOIs are lowercase
+        return next((p for p in directory.glob("*.pdf") if p.name.lower() == name.lower() and is_valid_pdf_file(p)), None)
 
-    # Primary: raw_dir (data/raw/)
-    doi_path = raw_dir / f"{safe_doi}.pdf"
-    if is_valid_pdf_file(doi_path):
-        return doi_path
-
-    # Secondary: backbone dir (data/raw/backbone/)
-    backbone_path = raw_dir / "backbone" / f"{safe_doi}.pdf"
-    if is_valid_pdf_file(backbone_path):
-        return backbone_path
-
-    # Legacy PMC-based filename fallback
+    name = f"{doi_to_filename(doi)}.pdf"
     pmid = paper.get("pmid", "")
-    if pmid:
-        pmc_path = raw_dir / f"pmc_{pmid}.pdf"
-        if is_valid_pdf_file(pmc_path):
-            return pmc_path
-
-    return None
+    return (
+        named(raw_dir, name)
+        or named(raw_dir / "backbone", name)
+        or (named(raw_dir, f"pmc_{pmid}.pdf") if pmid else None)  # legacy PMC-based names
+    )
 
 
 def load_core_papers() -> list[dict]:

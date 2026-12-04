@@ -13,9 +13,88 @@ from backend.ingestion.pdf_fetcher import (
     _extract_pdf_links_from_html,
     _expand_landing_candidate,
     fetch_pdf_for_doi,
+    fetch_pdf_for_doi_result,
     is_valid_pdf_bytes,
     is_valid_pdf_file,
+    text_shows_paper,
 )
+
+
+@pytest.fixture(autouse=True)
+def downloads_show_their_doi(monkeypatch):
+    # The dummy PDFs below have no text layer; their file name ("10.1234_pref") stands in for a first page printing the DOI
+    monkeypatch.setattr("backend.ingestion.pdf_fetcher._first_pages_text", lambda path: path.stem)
+    monkeypatch.setattr("backend.ingestion.pdf_fetcher._first_pages_glyph_text", lambda path: "")
+
+
+def test_text_shows_paper_by_doi_or_title_run():
+    title = "Speckle variance detection of microvasculature using swept-source optical coherence tomography"
+    page = "Speckle variance detection of micro-\nvasculature using swept-source optical coherence tomography\nA. Mariampillai"
+    assert text_shows_paper(page, "10.1364/ol.33.001530", title)
+    assert text_shows_paper("Opt. Lett. doi:10.1364/OL.33.001530", "10.1364/ol.33.001530", title)
+    # another OCT paper shares the words, not the title
+    other = "Swept-source optical coherence tomography for in vivo imaging of skin microvasculature with speckle"
+    assert not text_shows_paper(other, "10.1364/ol.33.001530", title)
+    assert not text_shows_paper("", "10.1364/ol.33.001530", "")
+
+
+@pytest.mark.anyio
+async def test_fetcher_deletes_another_papers_pdf_and_tries_the_next_source(tmp_path, monkeypatch):
+    dest = tmp_path / "10.1234_wrong.pdf"
+    pages = {  # first page of what each source serves
+        "https://a.example/x.pdf": "Guide des bonnes pratiques",
+        "https://b.example/y.pdf": "Mitochondrial metabolism sustains CD8+ T cell migration",
+    }
+    served: list[str] = []
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    async def stream_side_effect(_client, url, _dest, _source_name):
+        if url not in pages:
+            return DownloadResult(None, "HTTP 404")
+        served.append(url)
+        dest.write_bytes(b"%PDF-" + b"x" * MIN_PDF_SIZE)
+        return DownloadResult(dest)
+
+    monkeypatch.setattr("backend.ingestion.pdf_fetcher._first_pages_text", lambda path: pages[served[-1]])
+    with patch(
+        "backend.ingestion.pdf_fetcher._discover_candidates",
+        new_callable=AsyncMock,
+        return_value=CandidateDiscovery(candidates=[
+            PdfUrlCandidate(url=url, source=f"S{i}", kind="pdf", rank=i) for i, url in enumerate(pages)
+        ]),
+    ), patch("backend.ingestion.pdf_fetcher.httpx.AsyncClient", return_value=FakeClient()), patch(
+        "backend.ingestion.pdf_fetcher._stream_download", new_callable=AsyncMock, side_effect=stream_side_effect,
+    ), patch(
+        "backend.ingestion.pdf_fetcher._crossref_title", new_callable=AsyncMock,
+        return_value="Mitochondrial metabolism sustains CD8+ T cell migration",
+    ) as title:
+        outcome = await fetch_pdf_for_doi_result("10.1234/wrong", dest_dir=tmp_path)
+
+    assert outcome.path == dest and served == list(pages)
+    assert "S0 https://a.example/x.pdf: PDF is another paper" in outcome.attempts
+    title.assert_awaited_once()
+
+    # a PDF without a character map: only its decoded glyph codes show the title
+    served.clear()
+    dest.unlink()
+    monkeypatch.setattr("backend.ingestion.pdf_fetcher._first_pages_text", lambda path: "\x01\x04\x05\x06")
+    monkeypatch.setattr("backend.ingestion.pdf_fetcher._first_pages_glyph_text", lambda path: pages[served[-1]])
+    with patch(
+        "backend.ingestion.pdf_fetcher._discover_candidates", new_callable=AsyncMock,
+        return_value=CandidateDiscovery(candidates=[PdfUrlCandidate(url="https://b.example/y.pdf", source="S1")]),
+    ), patch("backend.ingestion.pdf_fetcher.httpx.AsyncClient", return_value=FakeClient()), patch(
+        "backend.ingestion.pdf_fetcher._stream_download", new_callable=AsyncMock, side_effect=stream_side_effect,
+    ), patch(
+        "backend.ingestion.pdf_fetcher._crossref_title", new_callable=AsyncMock,
+        return_value="Mitochondrial metabolism sustains CD8+ T cell migration",
+    ):
+        assert (await fetch_pdf_for_doi_result("10.1234/wrong", dest_dir=tmp_path)).path == dest
 
 
 def test_is_valid_pdf_bytes_valid():

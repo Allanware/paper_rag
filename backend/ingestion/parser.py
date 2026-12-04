@@ -4,6 +4,8 @@ import gc
 import logging
 import multiprocessing
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -66,14 +68,76 @@ class ParsedDocument:
     error: str | None = None
 
 
+_GLYPH_RE = re.compile(r"/C(\d{1,3})")
+_GLYPH_RUN_RE = re.compile(r"(?:/C\d{1,3}){3}")
+# Non-ASCII codes seen in 10.1038/sj.neo.7900077: TeX math fonts and StandardEncoding dashes
+_GLYPH_EXTRA = {0: "–", 2: "×", 22: "μ", 28: "τ", 139: "±", 177: "–", 208: "—"}
+
+
+def decode_glyph_names(text: str) -> str:
+    """Decode text from PDFs without a character map, which Docling returns as glyph codes ("/C68/C105" = "Di")."""
+    if not _GLYPH_RUN_RE.search(text):
+        return text
+    return _GLYPH_RE.sub(lambda m: chr(n) if 32 <= (n := int(m.group(1))) <= 126 else _GLYPH_EXTRA.get(n, "�"), text)
+
+
+# docling-parse emits ligature glyphs by name ("pro /uniFB01 les" for "profiles") in PDFs whose ligatures sit
+# in a separate subfont, and puts each one on its own line, so the spaces around the name are mostly fake.
+_LIGATURE_RE = re.compile(r"([^\W\d_]*)( ?)/uni(FB0[0-6])( ?)([^\W\d_]*)")
+_UNI_RE = re.compile(r"/uni([0-9A-Fa-f]{4})")
+
+
+def pdf_vocabulary(pdf_path) -> tuple[Counter, Counter]:
+    """Word and word-pair counts of the PDF's own text layer, which pypdfium2 reads with correct ligatures."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    try:
+        text = "\n".join(page.get_textpage().get_text_range() for page in pdf)
+    finally:
+        pdf.close()
+    text = re.sub("\ufffe\r?\n?|[-\x02\xad]\r?\n(?=[a-z])", "", text)  # pdfium marks soft line breaks with U+FFFE
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return Counter(words), Counter(zip(words, words[1:]))
+
+
+def decode_ligatures(text: str, words: Counter, pairs: Counter) -> str:
+    """Rebuild words around ligature glyph names as plain letters, using the PDF's own vocabulary."""
+    def join(m: re.Match) -> str:
+        left, space_before, code, space_after, right = m.groups()
+        lig = unicodedata.normalize("NFKC", chr(int(code, 16)))  # ﬁ -> fi, so BM25 matches "fluorescence"
+        whole = (left + lig + right).lower()
+        # the space before is real only when the PDF has "left right" more often than the joined word
+        glue = not space_before or (left and (words[whole] > pairs[(left.lower(), (lig + right).lower())]
+                                              or not (words[whole] or pairs[(left.lower(), (lig + right).lower())]
+                                                      or words[left.lower()])))
+        keep_after = space_after and right and not words[(lig + right).lower()] and not words[whole] \
+            and words[right.lower()]
+        return left + ("" if glue else space_before) + lig + (space_after if keep_after else "") + right
+    text = _LIGATURE_RE.sub(join, text)
+    return _UNI_RE.sub(lambda m: unicodedata.normalize("NFKC", chr(int(m.group(1), 16))), text)
+
+
+def decode_doc_glyphs(doc, pdf_path=None) -> None:
+    """Decode glyph names in place in every text item and table cell of a DoclingDocument."""
+    cells = [cell for table in doc.tables for cell in table.data.table_cells]
+    vocab = None
+    for t in [*doc.texts, *cells]:
+        t.text = decode_glyph_names(t.text)
+        if "/uni" in t.text and pdf_path is not None:
+            vocab = vocab or pdf_vocabulary(pdf_path)
+            t.text = decode_ligatures(t.text, *vocab)
+
+
 def _build_section_path(headings: list[str]) -> str:
     """Build a section path from heading hierarchy: 'Methods > Cell Culture'."""
     return " > ".join(headings) if headings else "Body"
 
 
-def _extract_document_content(result) -> ParsedDocument:
+def _extract_document_content(result, pdf_path: Path | None = None) -> ParsedDocument:
     """Extract structured content from a Docling ConversionResult."""
     doc = result.document
+    decode_doc_glyphs(doc, pdf_path)
 
     # Extract title: Docling uses 'name' on DoclingDocument
     title = ""
@@ -191,7 +255,7 @@ def _parse_worker(pdf_path_str: str, pipeline_options: PdfPipelineOptions, queue
             }
         )
         result = converter.convert(pdf_path_str, raises_on_error=False)
-        parsed = _extract_document_content(result)
+        parsed = _extract_document_content(result, Path(pdf_path_str))
         queue.put(("ok", parsed))
     except MemoryError:
         queue.put(("memory_error", None))

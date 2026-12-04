@@ -28,3 +28,26 @@ def test_parsed_document_has_sections():
     assert len(doc.sections) == 2
     assert doc.sections[0]["chunk_type"] == "text"
     assert doc.sections[1]["chunk_type"] == "table"
+
+
+def test_decode_glyph_names():
+    """PDFs without a character map come out of Docling as glyph codes (10.1038/sj.neo.7900077)."""
+    from backend.ingestion.parser import decode_glyph_names
+
+    assert decode_glyph_names("/C68/C105/C97 /C49/C53/C48 /C2 /C49/C53/C48 /C22/C109") == "Dia 150 × 150 μm"
+    assert decode_glyph_names("/C76/C105/C102/C101/C116/C105/C109/C101 /C99") == "Lifetime c"
+    # ordinary text with a stray "/C1" is left alone
+    assert decode_glyph_names("buffer A/C1 and /C2") == "buffer A/C1 and /C2"
+
+
+def test_decode_ligatures_uses_the_pdf_vocabulary():
+    """docling-parse emits ligatures by glyph name with fake spaces; the PDF's own text says where words end."""
+    from collections import Counter
+    from backend.ingestion.parser import decode_ligatures
+
+    words = Counter({"significant": 3, "fluorescence": 9, "the": 20, "autofluorescent": 2, "staff": 1, "members": 1})
+    pairs = Counter({("the", "fluorescence"): 5, ("staff", "members"): 1})
+    assert decode_ligatures("signi /uniFB01 cant", words, pairs) == "significant"
+    assert decode_ligatures("the /uniFB02 uorescence", words, pairs) == "the fluorescence"
+    assert decode_ligatures("auto/uniFB02 uorescent", words, pairs) == "autofluorescent"
+    assert decode_ligatures("CD3 /uni03F5 +", words, pairs) == "CD3 ε +"
