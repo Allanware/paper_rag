@@ -51,6 +51,10 @@ class Settings(BaseSettings):
         return self.data_dir / "bm25_index.json"
 
     @property
+    def figures_dir(self) -> Path:
+        return self.data_dir / "figures"
+
+    @property
     def core_papers_path(self) -> Path:
         return self.data_dir / "core_papers.json"
 

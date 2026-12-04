@@ -12,6 +12,7 @@ paper_service.py     # PaperService: all paper lifecycle logic (ingest, route, d
 ingestion/           # PDF parsing, chunking, embedding, storage (see ingestion/CLAUDE.md)
 retrieval/           # 5-stage query pipeline (see retrieval/CLAUDE.md)
 management/          # Project/paper CRUD (see management/CLAUDE.md)
+figures/             # Figure library: Docling figure/caption extraction + GET /api/figures (core papers only, built by scripts/build_figure_library.py)
 auth/                # Authentication & authorization (see above)
 ```
 
@@ -83,6 +84,7 @@ data/
   bm25_index.json      # BM25 lexical search index
   users.db             # SQLite user & membership database
   chroma/              # ChromaDB vector store
+  figures/             # Figure library: images/, chroma/, bm25_index.json (rebuildable from PDFs)
   raw/                 # PDF cache (all papers, named {doi}.pdf; deleted on paper removal)
     backbone/          # Downloaded PDFs (backbone papers)
   projects/

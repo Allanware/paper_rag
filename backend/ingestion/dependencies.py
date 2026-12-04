@@ -9,7 +9,7 @@ from backend.ingestion.catalog import PaperCatalog
 from backend.ingestion.embedder import Embedder
 from backend.ingestion.ingestion_log import IngestionLog
 from backend.ingestion.reranker import Reranker
-from backend.ingestion.store import DocumentStore
+from backend.ingestion.store import DocumentStore, FigureStore
 from backend.management.projects import ProjectManager
 from backend.metadata_db import MetadataDB
 from backend.paper_service import PaperService
@@ -21,6 +21,7 @@ _auth_db: AuthDB | None = None
 _metadata_db: MetadataDB | None = None
 _embedder: Embedder | None = None
 _store: DocumentStore | None = None
+_figure_store: FigureStore | None = None
 _bm25_index: BM25Index | None = None
 _reranker: Reranker | None = None
 _reranker_failed: bool = False
@@ -70,6 +71,18 @@ def get_store() -> DocumentStore:
         if not bm25._ids:
             _store.rebuild_bm25_index()
     return _store
+
+
+def get_figure_store() -> FigureStore:
+    global _figure_store
+    if _figure_store is None:
+        fig_dir = backend.config.settings.figures_dir
+        fig_dir.mkdir(parents=True, exist_ok=True)
+        bm25 = BM25Index(persist_path=fig_dir / "bm25_index.json")
+        _figure_store = FigureStore(chroma_dir=fig_dir / "chroma", embedder=get_embedder(), bm25_index=bm25)
+        if not bm25._ids:
+            _figure_store.rebuild_bm25_index()
+    return _figure_store
 
 
 def get_reranker() -> Reranker | None:
@@ -126,11 +139,12 @@ def get_project_service() -> ProjectLifecycleService:
 
 
 def reset():
-    global _auth_db, _metadata_db, _embedder, _store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
+    global _auth_db, _metadata_db, _embedder, _store, _figure_store, _bm25_index, _reranker, _reranker_failed, _ingestion_log, _catalog, _project_manager
     _auth_db = None
     _metadata_db = None
     _embedder = None
     _store = None
+    _figure_store = None
     _bm25_index = None
     _reranker = None
     _reranker_failed = False

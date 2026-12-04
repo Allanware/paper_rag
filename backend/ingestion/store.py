@@ -310,3 +310,14 @@ class DocumentStore:
             all_data["ids"] or [],
             all_data["documents"] or [],
         )
+
+
+class FigureStore(DocumentStore):
+    """Figure library index: the papers' hybrid search over its own collection (see get_figure_store)."""
+    COLLECTION_NAME = "figures"
+
+    def has_paper(self, paper_id: str) -> bool:
+        return bool(self._collection.get(where={"paper_id": paper_id}, limit=1, include=[])["ids"])
+
+    def list_all(self) -> list[dict]:
+        return self._collection.get(include=["metadatas"])["metadatas"] or []

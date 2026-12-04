@@ -5,6 +5,7 @@ import useIsMobile from "./hooks/useIsMobile";
 import QueryPage from "./pages/QueryPage";
 import UploadPage from "./pages/UploadPage";
 import LibraryPage from "./pages/LibraryPage";
+import FiguresPage from "./pages/FiguresPage";
 import ProjectsPage from "./pages/ProjectsPage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
@@ -23,6 +24,7 @@ function Shell() {
       <nav className="app-nav">
         <NavLink to="/" end>Query</NavLink>
         <NavLink to="/library">Library</NavLink>
+        <NavLink to="/figures">Figures</NavLink>
         {authed && !isMobile && <NavLink to="/upload">Upload</NavLink>}
         {authed && <NavLink to="/projects">Projects</NavLink>}
         {authed && user?.is_admin && !isMobile && <NavLink to="/admin">Admin</NavLink>}
@@ -42,6 +44,7 @@ function Shell() {
         <Route path="/" element={<QueryPage />} />
         <Route path="/upload" element={authed ? <UploadPage /> : loading ? null : <Navigate to="/login" />} />
         <Route path="/library" element={<LibraryPage />} />
+        <Route path="/figures" element={<FiguresPage />} />
         <Route path="/projects" element={authed ? <ProjectsPage /> : loading ? null : <Navigate to="/login" />} />
         <Route path="/admin" element={authed && user?.is_admin ? <AdminPage /> : loading ? null : <Navigate to="/" />} />
         <Route path="/login" element={authed ? <Navigate to="/" /> : <LoginPage />} />

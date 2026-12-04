@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse
 
 import backend.config
 from backend.auth.router import router as auth_router
+from backend.figures.router import router as figures_router
 from backend.ingestion.router import router as ingest_router
 from backend.rate_limit import limiter
 from backend.retrieval.router import router as retrieval_router
@@ -143,6 +144,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(ingest_router, prefix="/api")
 app.include_router(retrieval_router, prefix="/api")
 app.include_router(management_router, prefix="/api")
+app.include_router(figures_router, prefix="/api")
 
 
 @app.get("/api/health")

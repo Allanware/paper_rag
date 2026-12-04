@@ -31,6 +31,7 @@ src/
     QueryPage.tsx        # Ask questions, see cited answers
     UploadPage.tsx       # Upload PDFs or add by DOI
     LibraryPage.tsx      # Browse projects and papers
+    FiguresPage.tsx      # Search/browse figures and tables of core papers
   components/
     MemberList.tsx       # Project member management panel
     CitationCard.tsx     # Expandable citation with source context

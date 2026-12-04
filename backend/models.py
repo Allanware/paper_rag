@@ -274,3 +274,22 @@ class ScopedRemoveResult:
 
 
 DeleteOutcome = Union[DeleteResult, ScopedRemoveResult]
+
+
+@dataclass
+class FigureMeta:
+    """One figure or table in the figure library (stored as Chroma metadata)."""
+    paper_id: str          # the paper's DOI; keys figure ids and FigureStore.delete_paper()
+    chunk_index: int       # order of the figure within its paper
+    kind: str              # "figure" | "table"
+    label: str             # e.g. "Figure 3", "Supplementary Table 1"
+    caption: str
+    citing: str            # body paragraphs that cite the figure, blank-line separated
+    section: str
+    page: int
+    image: str             # path under <figures_dir>/images
+    thumb: str
+    paper_title: str
+    paper_authors: str
+    paper_year: int
+    paper_journal: str

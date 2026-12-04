@@ -61,7 +61,7 @@ export interface JobStatus {
   error: string | null;
 }
 
-export const query = (question: string, opts?: { project?: string; core_only?: boolean }, topK = 20) =>
+export const query = (question: string, opts?: { project?: string; core_only?: boolean }, topK = 15) =>
   api.post<QueryResult>("/query", { question, project: opts?.project, core_only: opts?.core_only, top_k: topK }).then((r) => r.data);
 
 export const uploadPdf = (file: File, opts?: { project?: string; core?: boolean }): Promise<{ job_id: string }> => {
@@ -165,3 +165,33 @@ export const listInvites = () =>
 
 export const revokeInvite = (code: string) =>
   api.delete(`/auth/invite/${code}`).then(r => r.data);
+
+export interface Figure {
+  paper_id: string; // the paper's DOI
+  chunk_index: number;
+  kind: "figure" | "table";
+  label: string;
+  caption: string;
+  citing: string; // paragraphs separated by blank lines
+  section: string;
+  page: number;
+  image: string;
+  thumb: string;
+  paper_title: string;
+  paper_authors: string;
+  paper_year: number;
+  paper_journal: string;
+}
+
+export interface FigurePage {
+  items: Figure[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+export const listFigures = (q: string, page = 1) =>
+  api.get<FigurePage>("/figures", { params: { q, page } }).then((r) => r.data);
+
+export const figureUrl = (path: string) =>
+  `/api/figures/img/${path.split("/").map(encodeURIComponent).join("/")}`;
