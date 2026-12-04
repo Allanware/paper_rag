@@ -71,7 +71,7 @@ def test_caption_printed_inside_the_figure_box():
     items = [Item("figure", 4, area=0.5, inner_caption="Fig. 3 | Segmentation without big data."),
              txt(4, "Figure 4. Another figure.")]
     captions, _ = assign_captions(items)
-    assert captions == {0: ("Fig. 3 | Segmentation without big data.", "in_figure")}
+    assert captions[0] == ("Fig. 3 | Segmentation without big data.", "in_figure")
 
 
 def test_caption_in_text_starts_at_the_label_line():
@@ -83,7 +83,67 @@ def test_caption_in_text_starts_at_the_label_line():
 def test_logos_are_ignored_and_tables_prefer_table_labels():
     items = [fig(1, area=0.005), fig(4, kind="table"), txt(4, "Figure 3. A plot."), txt(4, "Table 1 Patients")]
     captions, dropped = assign_captions(items)
-    assert captions == {1: ("Table 1 Patients", "same_page")} and dropped == []
+    assert captions[1] == ("Table 1 Patients", "same_page") and 0 not in captions and dropped == []
+
+
+# ── figures Docling split up, linked wrongly or did not see ─────────
+
+def test_small_pieces_on_a_page_make_one_figure_under_its_unclaimed_label():
+    items = [fig(1, area=0.005),  # a logo: no label on its page
+             txt(17, "Figure 4.", kind="header"), txt(17, "Tumor growth curves."),
+             fig(17, area=0.02), fig(17, area=0.02), fig(17, area=0.02, kind="table"),
+             txt(17, "Table 3", kind="header"), txt(17, "Variable weights", kind="header")]
+    captions, dropped = assign_captions(items)
+    assert captions == {3: ("Figure 4. Tumor growth curves.", "pieces"), 5: ("Table 3 Variable weights", "pieces")}
+    assert items[3].parts == (3, 4) and items[5].parts == (5,) and dropped == []
+
+
+def test_pieces_go_to_the_nearest_of_two_unclaimed_labels():
+    items = [fig(2, area=0.01), fig(2, area=0.01), txt(2, "Figure 1. Normal tissue."),
+             fig(2, area=0.01), txt(2, "Figure 2. Dysplastic tissue.")]
+    captions, _ = assign_captions(items)
+    assert captions == {0: ("Figure 1. Normal tissue.", "pieces"), 3: ("Figure 2. Dysplastic tissue.", "pieces")}
+    assert items[0].parts == (0, 1) and items[3].parts == (3,)
+
+
+def test_label_without_any_figure_takes_its_page_at_its_last_printing():
+    items = [txt(9, "Table 1. Histological diagnosis."),  # the legend list
+             txt(25, "Table 1", kind="header"), txt(25, "Histological diagnosis of 50 sites."), txt(25, "Normal 7")]
+    captions, dropped = assign_captions(items)
+    assert captions == {1: ("Table 1 Histological diagnosis of 50 sites.", "page")} and dropped == []
+    assert items[1].parts == (1, 2, 3)  # a table is cropped from its label to the end of the page
+
+    items = [txt(7, "Results of the study."), txt(7, "Figure 5. A plot Docling did not see.")]
+    assert assign_captions(items)[0] == {1: ("Figure 5. A plot Docling did not see.", "page")} and items[1].parts == ()
+
+
+def test_bare_label_takes_the_heading_read_before_it():
+    items = [txt(25, "Confusion Matrix: Two-Group Classification", kind="header"), fig(25, kind="table"),
+             txt(25, "Table 3", kind="header")]
+    assert assign_captions(items)[0] == {1: ("Table 3 Confusion Matrix: Two-Group Classification", "same_page")}
+    items[0] = txt(25, "NIH-PA Author Manuscript", kind="header")
+    assert assign_captions(items)[0] == {1: ("Table 3", "same_page")}
+
+
+def test_caption_inside_the_box_beats_a_link_to_the_next_figures_caption():
+    items = [Item("figure", 5, caption="Fig. 3 Redox ratio.", caption_pos=1, area=0.14, inner_caption="Fig. 2 SHG images."),
+             txt(5, "Fig. 3 Redox ratio.", linked=True), fig(5, area=0.37)]
+    captions, dropped = assign_captions(items)
+    assert captions == {0: ("Fig. 2 SHG images.", "in_figure"), 2: ("Fig. 3 Redox ratio.", "same_page")} and dropped == []
+
+
+def test_placeholder_inside_the_box_is_not_a_caption():
+    items = [Item("figure", 22, caption="Extended Data Fig. 3 | See next page for caption.", area=0.6,
+                  inner_caption="Extended Data Fig. 3 | See next page for caption."),
+             txt(23, "Extended Data Fig. 3 | T cell characteristics.")]
+    assert assign_captions(items)[0] == {0: ("Extended Data Fig. 3 | T cell characteristics.", "next_page")}
+
+
+def test_heading_that_ends_in_the_label_starts_the_caption():
+    items = [fig(4, area=0.5), txt(4, "CellProfiler overview and features Figure 1", kind="header"),
+             txt(4, "CellProfiler overview and features. (a) Main interface.")]
+    captions, _ = assign_captions(items)
+    assert captions == {0: ("Figure 1 CellProfiler overview and features. (a) Main interface.", "same_page")}
 
 
 # ── labels and citing paragraphs ────────────────────────────────────
@@ -282,9 +342,36 @@ def test_a_certain_cut_joins_what_follows_unless_the_part_after_fits_better():
     cut = "Cetuximab does not change the glycolysis rate in the first line, but it decreases glycolysis in"
     assert paragraphs([txt(8, cut), txt(9, "SCC61. The decrease is large.")]) == {0: cut + " SCC61. The decrease is large."}
     assert paragraphs([txt(8, FIRST), txt(9, "( p < 0.05), while others did not.")])[0].endswith("show ( p < 0.05), while others did not.")
-    assert paragraphs([txt(8, FIRST), txt(9, "SCC61. The decrease is large.")])[0] == FIRST  # no sign of a cut: left alone
+    assert paragraphs([txt(8, FIRST), txt(8, "SCC61. The decrease is large.")])[0] == FIRST  # no sign of a cut: left alone
     got = paragraphs([txt(8, cut), txt(8, "Received 19 Apr 2021; revised 26 May 2021"), txt(9, "the second line (Fig. 5).")])
     assert got == {0: cut + " the second line (Fig. 5).", 1: "Received 19 Apr 2021; revised 26 May 2021"}
+
+
+def test_paragraph_open_at_the_foot_of_a_page_takes_the_part_that_opens_the_next():
+    nxt = "25% of the cells (Fig. 4H)."
+    assert paragraphs([txt(8, FIRST), fig(9), txt(9, nxt)]) == {0: f"{FIRST} {nxt}"}
+    assert paragraphs([txt(8, FIRST), txt(9, "Methods", kind="header"), txt(9, nxt)])[0] == FIRST  # a new section
+    assert paragraphs([txt(8, FIRST), txt(9, "(A) Images of the tumor.")])[0] == FIRST  # a panel legend
+    assert paragraphs([txt(8, FIRST), txt(9, "A legend of the figure."), txt(9, "the rest of it.")])[0] == f"{FIRST} the rest of it."
+    assert paragraphs([txt(8, FIRST[:-5] + " 12"), txt(9, nxt)])[0].endswith(" 12")  # a reference list entry, not a cut word
+
+
+def test_watermarks_and_a_fused_running_title_are_removed():
+    from backend.figures.extract import WATERMARK_RE
+    stamp = ("available under aCC-BY-NC-ND 4.0 International license. (which was not certified by peer review) is the "
+             "author/funder, who has granted bioRxiv a license to display the preprint in perpetuity. It is made bioRxiv "
+             "preprint doi: https://doi.org/10.1101/2025.10.24.684274; this version posted January 5, 2026. The copyright "
+             "holder for this preprint")
+    assert WATERMARK_RE.sub(" ", f"We imaged cells. {stamp}").strip() == "We imaged cells."
+    assert WATERMARK_RE.sub(" ", "a match. ARTICLE IN PRESS").strip() == "a match."
+
+    words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+    items = []
+    for page, word in enumerate(words, 1):  # every page opens with the running title fused onto the rest of a sentence
+        items += [txt(page, f"Lifetime flow cytometry {word} ends the sentence."),
+                  txt(page, f"A full paragraph about {word} that is cut at the foot of the page and goes on with")]
+    assert paragraphs(items)[1] == "A full paragraph about alpha that is cut at the foot of the page and goes on with " \
+                                   "beta ends the sentence."
 
 
 def test_equation_inside_a_paragraph_is_marked():
