@@ -24,7 +24,7 @@ class QueryRequest(BaseModel):
     question: str
     project: str | None = None
     core_only: bool = False
-    top_k: int = Field(default=20, ge=1, le=200)
+    top_k: int = Field(default=15, ge=1, le=200)
 
 
 _REFS_HEADING_RE = re.compile(

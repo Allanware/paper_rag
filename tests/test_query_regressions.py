@@ -24,6 +24,11 @@ def _result(*, authors: str, title: str = "Paper", paper_id: str = "p1", score: 
 
 
 class TestQueryRegressions:
+    def test_query_request_defaults_top_k_to_fifteen(self):
+        """Unspecified top_k should default to the tuned query size."""
+        req = QueryRequest(question="test?")
+        assert req.top_k == 15
+
     def test_query_request_rejects_negative_top_k(self):
         """Negative top_k should be rejected at request-model validation."""
         with pytest.raises(ValidationError):
