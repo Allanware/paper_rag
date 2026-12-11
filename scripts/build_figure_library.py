@@ -10,6 +10,7 @@ pick up the new index.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 import sys
@@ -55,14 +56,16 @@ def build_paper(paper: dict, pdf: Path, converter, store, images_dir: Path) -> s
     next_page = [f"p{f['page']} {f['label']}" for f in figures if f["how"] == "next_page"]
     for i, f in enumerate(figures):
         image = f.pop("image")
-        image.save(out / f"{i:02d}.png")
+        # the picture's hash in the name: browsers and the CDN keep a URL's image for a day, so a new picture needs a new URL
+        name = f"{safe_name(doi)}/{i:02d}-{hashlib.md5(image.tobytes()).hexdigest()[:8]}"
+        image.save(images_dir / f"{name}.png")
         thumb = image.convert("RGB")
         thumb.thumbnail((400, 600))
-        thumb.save(out / f"{i:02d}.jpg", quality=82)
+        thumb.save(images_dir / f"{name}.jpg", quality=82)
         f.pop("how")
         m = FigureMeta(
             paper_id=doi, chunk_index=i, **f,
-            image=f"{safe_name(doi)}/{i:02d}.png", thumb=f"{safe_name(doi)}/{i:02d}.jpg",
+            image=f"{name}.png", thumb=f"{name}.jpg",
             paper_title=paper.get("title") or "",
             paper_authors=", ".join(authors) if isinstance(authors, list) else str(authors),
             paper_year=int(paper.get("year") or 0),

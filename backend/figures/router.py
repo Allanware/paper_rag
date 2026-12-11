@@ -9,6 +9,7 @@ from backend.ingestion.dependencies import get_figure_store, get_reranker
 router = APIRouter(tags=["figures"])
 
 PAGE_SIZE = 48
+MIN_SCORE = 0.3  # reranker relevance (0-1): real matches score above this, filler falls to ~0.003
 
 
 @router.get("/figures")
@@ -21,7 +22,7 @@ def list_figures(q: str = Query("", max_length=300), page: int = Query(1, ge=1))
         reranker = get_reranker()
         if reranker and hits:
             texts = [f"{h.metadata['label']}. {h.metadata['caption']} {h.metadata['paper_title']}" for h in hits]
-            hits = [hits[i] for i, _ in reranker.rerank(q, texts, top_k=PAGE_SIZE)]
+            hits = [hits[i] for i, score in reranker.rerank(q, texts, top_k=PAGE_SIZE) if score >= MIN_SCORE]
         items = [h.metadata for h in hits[:PAGE_SIZE]]
         return {"items": items, "page": 1, "pages": 1, "total": len(items)}
 
