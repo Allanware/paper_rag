@@ -13,3 +13,4 @@ downloads/
 .playwright-mcp/
 .claude/
 .superpowers/
+scripts/ingestion_results.json
