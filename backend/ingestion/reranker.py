@@ -18,7 +18,11 @@ class Reranker:
             return []
 
         pairs = [[query, text] for text in texts]
-        scores = self._model.predict(pairs)
+        # Two workers share the few hundred MiB the local LLM leaves free: half the default batch halves the
+        # scratch memory a rerank needs, and handing it back (as Embedder does) lets the other worker use it.
+        scores = self._model.predict(pairs, batch_size=16)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
         indexed_scores = list(enumerate(scores))
         indexed_scores.sort(key=lambda x: x[1], reverse=True)
