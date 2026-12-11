@@ -1,0 +1,13 @@
+[Unit]
+Description=Cloudflare Tunnel for skala-lab-vault.org
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=useradmin
+ExecStart=/usr/bin/cloudflared tunnel --config /home/useradmin/Documents/skalalab-vault/deploy/cloudflared.yml run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

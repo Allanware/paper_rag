@@ -1,0 +1,11 @@
+tunnel: 1d692feb-5d37-4636-9eb2-a2f7d9b2cf89
+credentials-file: /home/useradmin/.cloudflared/1d692feb-5d37-4636-9eb2-a2f7d9b2cf89.json
+
+ingress:
+  - hostname: skala-lab-vault.org
+    service: http://localhost:8001
+  - hostname: www.skala-lab-vault.org
+    service: http://localhost:8001
+  - hostname: flim-playground.skala-lab-vault.org
+    service: http://127.0.0.1:8601
+  - service: http_status:404
