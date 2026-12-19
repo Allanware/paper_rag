@@ -39,5 +39,9 @@
   "--kv-offload",
   "on"
  ],
- "reasoning_effort": "none"
+ "reasoning_effort": "none",
+ "user_args": [
+  "--max-context",
+  "65536"
+ ]
 }
