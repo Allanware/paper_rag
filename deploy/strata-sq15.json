@@ -42,6 +42,13 @@
  "reasoning_effort": "none",
  "user_args": [
   "--max-context",
-  "65536"
- ]
+  "65536",
+  "--kv-offload",
+  "auto",
+  "--chunk",
+  "1024"
+ ],
+ "env": {
+  "STRATA_INK_VISION_READER": "gpu"
+ }
 }

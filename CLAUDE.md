@@ -43,7 +43,7 @@ Reverse proxy:
 
 Local LLM:
 - Queries use a local Strata server (Inkling-2-Mini SQ-15) on `127.0.0.1:8080`: `deploy/strata-vault.service` runs `deploy/strata-sq15.json`, and `.env` points `ANTHROPIC_BASE_URL` at it.
-- VRAM budget on the 24 GB card: Strata ~15 GiB (expert cap `--vram-experts-gb 9.0`), ~3 GiB per vault worker (fp16 embedder + reranker). More workers or a higher cap risks CUDA OOM.
+- VRAM budget on the 24 GB card: Strata ~15 GiB (expert cap `--vram-experts-gb 9.0`), ~3 GiB per vault worker (fp16 embedder + reranker). More workers or a higher cap risks CUDA OOM. Since 2026-12-24 the K/V cache lives on the card (`--kv-offload auto`: writing is 3 to 6 times faster at long contexts) and the prompt-reading buffer is halved to pay for it (`--chunk 1024`: reading is 10-20% slower). Strata now holds 14.8 GiB after a start and up to 16.3 GiB with a full 65K context and the picture reader loaded, 0.14 GiB more than the old worst case. Measured with a dummy program holding 6.9 GiB first, then a full context and a new picture: 831 MiB free. Not tested with the real vault workers loaded.
 
 ## Running tests
 
