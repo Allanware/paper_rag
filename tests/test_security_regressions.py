@@ -7,6 +7,7 @@ Each test targets a specific vulnerability that was patched:
 4. Non-admin DOI ingest defaulting into core (400 without project)
 5. Empty JWT_SECRET startup guard
 6. Feedback loop scope bypass (tested in test_auth_edge_cases.py)
+7. SPA catch-all served any file the service account could read (path traversal)
 """
 from __future__ import annotations
 
@@ -539,3 +540,18 @@ class TestJwtSecretGuard:
         # The real test: importing config.py with empty JWT_SECRET raises RuntimeError
         # We can't easily re-import, but we can verify the guard logic
         assert not s.jwt_secret, "Empty JWT_SECRET should be falsy"
+
+
+# ---------------------------------------------------------------------------
+# 7. SPA catch-all must not serve files outside frontend/dist
+# ---------------------------------------------------------------------------
+
+class TestSpaPathTraversal:
+    @pytest.mark.parametrize("path", ["../../pyproject.toml", "/etc/hostname", "../index.html"])
+    def test_path_outside_dist_gets_index(self, path):
+        import asyncio
+        import backend.main as m
+        if not hasattr(m, "serve_spa"):
+            pytest.skip("frontend/dist is not built")
+        response = asyncio.run(m.serve_spa(path))
+        assert str(response.path) == str(m._frontend_dist / "index.html")

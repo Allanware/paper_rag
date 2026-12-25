@@ -161,7 +161,8 @@ if _frontend_dist.is_dir():
     # Catch-all: serve index.html for any non-API route (client-side routing)
     @app.get("/{path:path}")
     async def serve_spa(path: str):
-        file_path = _frontend_dist / path
-        if file_path.is_file():
+        # resolve first: "..", an encoded slash or a leading "/" must not reach files outside dist
+        file_path = (_frontend_dist / path).resolve()
+        if file_path.is_relative_to(_frontend_dist) and file_path.is_file():
             return FileResponse(file_path)
         return FileResponse(_frontend_dist / "index.html")
